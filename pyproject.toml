@@ -1,0 +1,7 @@
+[project]
+name = "iphone-guide-rag-chatbot"
+version = "0.1.0"
+description = "RAG chatbot that answers questions about the iPhone User Guide with page-level citations. Built with LangGraph, Chainlit and a cloud vector database, packaged in Docker."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
