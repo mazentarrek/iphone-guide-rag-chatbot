@@ -1,14 +1,12 @@
-# Welcome to Chainlit! 🚀🤖
+# iPhone User Guide Assistant 📱
 
-Hi there, Developer! 👋 We're excited to have you on board. Chainlit is a powerful tool designed to help you prototype, debug and share applications built on top of LLMs.
+Ask me questions about the **iPhone User Guide for iOS 7.1** and I'll answer using only what's written in the guide.
 
-## Useful Links 🔗
+- Every answer includes the **page number(s)** it came from, so you can check it against the guide.
+- If the guide doesn't cover your question, I'll tell you instead of guessing.
+- This guide is for **iOS 7.1**, so features from newer iPhones and iOS versions aren't covered.
 
-- **Documentation:** Get started with our comprehensive [Chainlit Documentation](https://docs.chainlit.io) 📚
-- **Discord Community:** Join our friendly [Chainlit Discord](https://discord.gg/k73SQ3FyUh) to ask questions, share your projects, and connect with other developers! 💬
-
-We can't wait to see what you create with Chainlit! Happy coding! 💻😊
-
-## Welcome screen
-
-To modify the welcome screen, edit the `chainlit.md` file at the root of your project. If you do not want a welcome screen, just leave this file empty.
+### Try asking
+- How do I turn on Airplane Mode?
+- How can I schedule Do Not Disturb?
+- What can I ask Siri to do?
