@@ -17,7 +17,7 @@ The vector index is already populated in Qdrant Cloud, so no ingestion step is
 needed: the app answers as soon as it starts.
  
 ```bash
-git clone <repo-url>
+git clone https://github.com/mazentarrek/iphone-guide-rag-chatbot.git
 cd iphone-guide-rag-chatbot
 cp .env.example .env          # then fill in the three required values
 docker build -t iphone-guide-rag .
