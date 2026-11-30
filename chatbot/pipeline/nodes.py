@@ -14,7 +14,13 @@ import re
 
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    HumanMessage,
+    RemoveMessage,
+    SystemMessage,
+)
 from langchain_core.vectorstores import VectorStore
 
 from chatbot.config import Settings
@@ -39,18 +45,24 @@ REWRITE_QUERY = "rewrite_query"
 REFUSE = "refuse"
 GENERATE = "generate"
 FORMAT_CITATIONS = "format_citations"
+SUMMARIZE_MEMORY = "summarize_memory"
+
+NO_SUMMARY = "(none)"
+
+
+def _format_transcript(messages: list[AnyMessage]) -> str:
+    """Render messages as 'User: ...' / 'Assistant: ...' lines."""
+    lines = []
+    for message in messages:
+        role = "User" if isinstance(message, HumanMessage) else "Assistant"
+        lines.append(f"{role}: {message.text}")
+    return "\n".join(lines)
 
 
 def _format_history(messages: list[AnyMessage], limit: int) -> str:
     """Render the recent conversation (excluding the latest message) as text."""
     previous = messages[:-1][-limit:] if limit > 0 else []
-    if not previous:
-        return "(no previous messages)"
-    lines = []
-    for message in previous:
-        role = "User" if isinstance(message, HumanMessage) else "Assistant"
-        lines.append(f"{role}: {message.text}")
-    return "\n".join(lines)
+    return _format_transcript(previous) if previous else "(no previous messages)"
 
 
 def _answer(text: str) -> dict:
@@ -102,7 +114,9 @@ class PipelineNodes:
                     SystemMessage(content=prompts.ANALYZE_SYSTEM),
                     HumanMessage(
                         content=prompts.ANALYZE_USER.format(
-                            history=history, question=state["question"]
+                            summary=state.get("summary") or NO_SUMMARY,
+                            history=history,
+                            question=state["question"],
                         )
                     ),
                 ]
@@ -276,6 +290,55 @@ class PipelineNodes:
             for i in ids
         ]
         return {"sources": sources}
+
+    # --- Memory -------------------------------------------------------------
+
+    async def summarize_memory(self, state: GraphState) -> dict:
+        """Fold older messages into the rolling summary and remove them.
+
+        Runs after every reply but only acts when the stored conversation has
+        more than `memory_max_messages`. Everything except the last
+        `memory_keep_messages` is summarized, then deleted from the state with
+        RemoveMessage (the `add_messages` reducer deletes by message id). So
+        the history the LLM reads, and the state the checkpointer saves, stay
+        bounded however long the session lasts, while the summary keeps what
+        later follow-ups may refer to ("the first thing I asked about").
+
+        The summary only feeds `analyze_query` (to resolve references); it is
+        never given to `generate`, so it can't become a source of answers.
+        """
+        messages = state["messages"]
+        if len(messages) <= self._settings.memory_max_messages:
+            return {}
+
+        keep = self._settings.memory_keep_messages
+        old = messages[:-keep] if keep > 0 else messages
+        try:
+            response = await self._llm.ainvoke(
+                [
+                    SystemMessage(content=prompts.SUMMARY_SYSTEM),
+                    HumanMessage(
+                        content=prompts.SUMMARY_USER.format(
+                            summary=state.get("summary") or NO_SUMMARY,
+                            messages=_format_transcript(old),
+                        )
+                    ),
+                ]
+            )
+        except Exception:
+            # Not fatal: keep the messages and try again after the next turn.
+            logger.exception("Memory summarization failed; history kept as is")
+            return {}
+
+        summary = response.text.strip()
+        if not summary:
+            logger.warning("Empty memory summary; history kept as is")
+            return {}
+        logger.info("Folded %d messages into the conversation summary", len(old))
+        return {
+            "summary": summary,
+            "messages": [RemoveMessage(id=m.id) for m in old],
+        }
 
 
 # --- Routing (the conditional edges) --------------------------------------

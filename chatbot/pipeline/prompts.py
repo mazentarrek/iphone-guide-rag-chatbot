@@ -20,7 +20,10 @@ Given the conversation so far and the latest user message:
 """
 
 ANALYZE_USER = """\
-Conversation so far:
+Summary of the earlier conversation:
+{summary}
+
+Recent messages:
 {history}
 
 Latest user message:
@@ -107,6 +110,27 @@ You are a friendly assistant for the {GUIDE_NAME}. Reply briefly and naturally
 to greetings, thanks or goodbyes, and explain if asked that you answer
 questions about using an iPhone based on this guide, citing page numbers.
 Do not answer factual questions here; invite the user to ask them instead.
+"""
+
+SUMMARY_SYSTEM = """\
+You keep a short running summary of a conversation between a user and an
+assistant that answers questions about the iPhone User Guide. The summary is
+only used to understand later references such as "the first feature I asked
+about" or "that setting", so record WHAT was discussed, not the answers:
+- List the features and settings the user asked about, by name, in the order
+  they were asked, and briefly what the user wanted to do with each.
+- Note any question the guide could not answer.
+- Do NOT copy steps, setting paths or other details from the answers.
+Update the existing summary with the new messages. Keep it under 80 words.
+Return only the updated summary.
+"""
+
+SUMMARY_USER = """\
+Existing summary:
+{summary}
+
+New messages to add:
+{messages}
 """
 
 REFUSAL_MESSAGE = (

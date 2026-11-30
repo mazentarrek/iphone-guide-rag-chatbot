@@ -1,14 +1,16 @@
 """Assemble the RAG graph: nodes, edges and the conditional routing between them.
 
-check_input ─(invalid)─▶ reject_input ─▶ END
+check_input ─(invalid)─▶ reject_input ─▶ [memory]
     │
-    └─▶ analyze_query ─(small talk)─▶ respond_small_talk ─▶ END
+    └─▶ analyze_query ─(small talk)─▶ respond_small_talk ─▶ [memory]
             │
-            └─▶ retrieve ─▶ rerank ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ END
+            └─▶ retrieve ─▶ rerank ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ [memory]
                    ▲                        │
                    │                        ├─(nothing relevant, retry left)─▶ rewrite_query ─┐
                    └────────────────────────┼─────────────────────────────────────────────────┘
-                                            └─(nothing relevant, no retry left)─▶ refuse ─▶ END
+                                            └─(nothing relevant, no retry left)─▶ refuse ─▶ [memory]
+
+[memory] = summarize_memory ─▶ END  (every reply path ends there)
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from chatbot.pipeline.nodes import (
     RESPOND_SMALL_TALK,
     RETRIEVE,
     REWRITE_QUERY,
+    SUMMARIZE_MEMORY,
     PipelineNodes,
     make_route_after_grading,
     route_after_analysis,
@@ -86,6 +89,7 @@ def build_graph(
     graph.add_node(REFUSE, nodes.refuse)
     graph.add_node(GENERATE, nodes.generate)
     graph.add_node(FORMAT_CITATIONS, nodes.format_citations)
+    graph.add_node(SUMMARIZE_MEMORY, nodes.summarize_memory)
 
     graph.add_edge(START, CHECK_INPUT)
     graph.add_conditional_edges(
@@ -103,7 +107,9 @@ def build_graph(
     )
     graph.add_edge(REWRITE_QUERY, RETRIEVE)
     graph.add_edge(GENERATE, FORMAT_CITATIONS)
+    # Every reply path ends with the memory step, which keeps history bounded.
     for final_node in (REJECT_INPUT, RESPOND_SMALL_TALK, REFUSE, FORMAT_CITATIONS):
-        graph.add_edge(final_node, END)
+        graph.add_edge(final_node, SUMMARIZE_MEMORY)
+    graph.add_edge(SUMMARIZE_MEMORY, END)
 
     return graph.compile(checkpointer=checkpointer or InMemorySaver())

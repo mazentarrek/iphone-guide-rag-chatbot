@@ -12,7 +12,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -56,6 +56,14 @@ class Settings(BaseSettings):
     # the vector search order rather than risk the 15 s response budget.
     rerank_timeout_seconds: float = 5.0
 
+    # --- Memory ---
+    # When the stored conversation grows past `memory_max_messages`, all but
+    # the last `memory_keep_messages` are folded into a rolling summary (one
+    # LLM call) and removed, so the history never grows without bound. With
+    # 10 / 4 that happens every 4 turns (each turn adds a question + a reply).
+    memory_max_messages: int = Field(default=10, ge=2)
+    memory_keep_messages: int = Field(default=4, ge=0)
+
     # --- Observability (optional) ---
     # LangSmith tracing: one trace per chat turn with a child run per graph
     # node. Off unless LANGSMITH_TRACING=true and LANGSMITH_API_KEY are set.
@@ -70,6 +78,15 @@ class Settings(BaseSettings):
     # --- Ingestion ---
     pdf_path: Path = Path("data/iphone_user_guide.pdf")
     embedding_batch_size: int = 64
+
+    @model_validator(mode="after")
+    def _check_memory_limits(self) -> Settings:
+        """Folding must actually remove something, or memory isn't bounded."""
+        if self.memory_keep_messages >= self.memory_max_messages:
+            raise ValueError(
+                "memory_keep_messages must be smaller than memory_max_messages"
+            )
+        return self
 
     @property
     def collection_name(self) -> str:

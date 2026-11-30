@@ -14,14 +14,17 @@ Intent = Literal["question", "small_talk"]
 class GraphState(TypedDict, total=False):
     """Everything a turn needs, from the incoming message to the cited answer.
 
-    `messages` persists across turns (the checkpointer saves it per session):
-    the `add_messages` reducer appends new messages instead of replacing the
-    list. Every other key is per-turn scratch space and is reset at the start
-    of each turn by `new_turn_input`, so nothing from a previous question
-    (chunks, sources, retry count) leaks into the next one.
+    `messages` and `summary` persist across turns (the checkpointer saves them
+    per session): the `add_messages` reducer appends new messages instead of
+    replacing the list, and the memory node folds older messages into
+    `summary` so the history stays bounded. `new_turn_input` deliberately
+    leaves both out. Every other key is per-turn scratch space, reset at the
+    start of each turn, so nothing from a previous question (chunks, sources,
+    retry count) leaks into the next one.
     """
 
     messages: Annotated[list[AnyMessage], add_messages]
+    summary: str  # rolling summary of the messages removed from `messages`
     question: str  # the raw latest user message
     input_error: str  # set by check_input when the message is rejected
     intent: Intent
