@@ -1,0 +1,78 @@
+"""Tests for turning a graph run into UI events (tokens, then one reply)."""
+
+from __future__ import annotations
+
+import pytest
+
+from chatbot.pipeline.graph import build_graph
+from chatbot.pipeline.prompts import REFUSAL_MESSAGE
+from chatbot.pipeline.schemas import QueryAnalysis
+from chatbot.pipeline.streaming import Reply, Token, stream_turn
+from tests.conftest import make_llm
+from tests.test_graph import grades, question
+
+CONFIG = {"configurable": {"thread_id": "stream-test"}}
+SMALL_TALK = QueryAnalysis(intent="small_talk", standalone_question="")
+
+
+async def collect(graph, message: str) -> list[Token | Reply]:
+    return [event async for event in stream_turn(graph, message, CONFIG)]
+
+
+def replies(events) -> list[Reply]:
+    return [e for e in events if isinstance(e, Reply)]
+
+
+@pytest.mark.asyncio
+async def test_answer_is_streamed_then_completed_with_sources(settings, vector_store):
+    llm = make_llm(
+        ["Open Control Center [1]."], [question("Airplane Mode?")], [grades(1)]
+    )
+    events = await collect(build_graph(settings, llm, vector_store), "Airplane Mode?")
+
+    tokens = "".join(e.text for e in events if isinstance(e, Token))
+    assert tokens == "Open Control Center [1]."
+    assert isinstance(events[-1], Reply)  # the reply comes after all tokens
+    [reply] = replies(events)
+    assert reply.answer == "Open Control Center [1]."
+    assert len(reply.sources) == 1
+
+
+@pytest.mark.asyncio
+async def test_refusal_is_a_reply_without_tokens(settings, vector_store):
+    llm = make_llm(
+        ["Face ID setup?"], [question("Face ID?")], [grades(), grades()]
+    )  # the only plain reply is the rewrite, which must not be streamed
+    events = await collect(build_graph(settings, llm, vector_store), "Face ID?")
+
+    assert not any(isinstance(e, Token) for e in events)
+    assert replies(events) == [Reply(answer=REFUSAL_MESSAGE, sources=[])]
+
+
+@pytest.mark.asyncio
+async def test_rejected_input_is_a_reply(settings, vector_store):
+    events = await collect(
+        build_graph(settings, make_llm([], [], []), vector_store), " "
+    )
+    [reply] = replies(events)
+    assert reply.answer and reply.sources == []
+
+
+@pytest.mark.asyncio
+async def test_reply_arrives_before_the_memory_step(settings, vector_store):
+    settings = settings.model_copy(
+        update={"memory_max_messages": 2, "memory_keep_messages": 0}
+    )
+    llm = make_llm(["Hi 1", "Hi 2", "User said hello twice."], [SMALL_TALK] * 2, [])
+    graph = build_graph(settings, llm, vector_store)
+    await collect(graph, "hello")
+
+    summary_when_reply_arrived = "unset"
+    async for event in stream_turn(graph, "hi again", CONFIG):
+        if isinstance(event, Reply):
+            state = (await graph.aget_state(CONFIG)).values
+            summary_when_reply_arrived = state.get("summary")
+
+    assert summary_when_reply_arrived is None  # memory hadn't run yet
+    final = (await graph.aget_state(CONFIG)).values
+    assert final["summary"] == "User said hello twice."  # but it did run after
