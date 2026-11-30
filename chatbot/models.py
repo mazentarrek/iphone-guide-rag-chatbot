@@ -7,8 +7,10 @@ environment (and re-running ingestion), not editing code.
 
 from __future__ import annotations
 
+from langchain.chat_models import init_chat_model
 from langchain.embeddings import init_embeddings
 from langchain_core.embeddings import Embeddings
+from langchain_core.language_models import BaseChatModel
 
 from chatbot.config import Settings, get_settings
 
@@ -34,6 +36,23 @@ def get_embeddings(settings: Settings | None = None) -> Embeddings:
     return init_embeddings(
         settings.embedding_model,
         api_key=settings.openai_api_key.get_secret_value(),
+    )
+
+
+def get_chat_model(settings: Settings | None = None) -> BaseChatModel:
+    """Build the chat model named in the settings.
+
+    One model serves every LLM step (query analysis, grading, rewriting,
+    generation). Timeouts and retries are set here so a slow or failing API
+    call surfaces as an error instead of hanging the conversation.
+    """
+    settings = settings or get_settings()
+    return init_chat_model(
+        settings.chat_model,
+        api_key=settings.openai_api_key.get_secret_value(),
+        reasoning_effort=settings.chat_reasoning_effort,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=settings.llm_max_retries,
     )
 
 

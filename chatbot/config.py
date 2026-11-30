@@ -31,6 +31,19 @@ class Settings(BaseSettings):
     # --- Models ---
     # "provider:model" string understood by LangChain's init_embeddings.
     embedding_model: str = "openai:text-embedding-3-small"
+    # "provider:model" string understood by LangChain's init_chat_model.
+    chat_model: str = "openai:gpt-6-luna"
+    # Reasoning effort for the chat model: lower = faster. Four LLM calls run
+    # per question, so latency matters more than deep reasoning here.
+    chat_reasoning_effort: str = "low"
+    llm_timeout_seconds: int = 30
+    llm_max_retries: int = 2
+
+    # --- Conversation / pipeline ---
+    max_input_chars: int = 1000  # longer messages are rejected before any LLM call
+    history_messages: int = 6  # recent messages given to the LLM (3 turns)
+    retrieval_k: int = 6  # chunks retrieved per search
+    max_retrieval_retries: int = 1  # query rewrites when nothing relevant is found
 
     # --- Vector store ---
     collection_prefix: str = "iphone_guide"
