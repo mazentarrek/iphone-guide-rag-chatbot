@@ -1,0 +1,99 @@
+"""Assemble the RAG graph: nodes, edges and the conditional routing between them.
+
+check_input ─(invalid)─▶ reject_input ─▶ END
+    │
+    └─▶ analyze_query ─(small talk)─▶ respond_small_talk ─▶ END
+            │
+            └─▶ retrieve ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ END
+                   ▲              │
+                   │              ├─(nothing relevant, retry left)─▶ rewrite_query ─┐
+                   └──────────────┼─────────────────────────────────────────────────┘
+                                  └─(nothing relevant, no retry left)─▶ refuse ─▶ END
+"""
+
+from __future__ import annotations
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.vectorstores import VectorStore
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+
+from chatbot.config import Settings, get_settings
+from chatbot.models import get_chat_model
+from chatbot.pipeline.nodes import (
+    ANALYZE_QUERY,
+    CHECK_INPUT,
+    FORMAT_CITATIONS,
+    GENERATE,
+    GRADE_DOCUMENTS,
+    REFUSE,
+    REJECT_INPUT,
+    RESPOND_SMALL_TALK,
+    RETRIEVE,
+    REWRITE_QUERY,
+    PipelineNodes,
+    make_route_after_grading,
+    route_after_analysis,
+    route_after_check,
+)
+from chatbot.pipeline.state import GraphState
+from chatbot.vectorstore import get_vector_store
+
+
+def build_graph(
+    settings: Settings | None = None,
+    llm: BaseChatModel | None = None,
+    vector_store: VectorStore | None = None,
+    checkpointer: BaseCheckpointSaver | None = None,
+) -> CompiledStateGraph:
+    """Build and compile the RAG graph.
+
+    Any dependency can be injected (e.g. fakes in tests); by default the real
+    chat model, the Qdrant vector store and an in-memory checkpointer are used.
+    The checkpointer stores each conversation's messages under its thread_id,
+    which is what gives the chatbot multi-turn memory.
+
+    Raises:
+        CollectionNotFoundError: If the Qdrant collection for the configured
+            embedding model has not been ingested.
+    """
+    settings = settings or get_settings()
+    nodes = PipelineNodes(
+        llm=llm or get_chat_model(settings),
+        vector_store=vector_store or get_vector_store(settings),
+        settings=settings,
+    )
+
+    graph = StateGraph(GraphState)
+    graph.add_node(CHECK_INPUT, nodes.check_input)
+    graph.add_node(REJECT_INPUT, nodes.reject_input)
+    graph.add_node(ANALYZE_QUERY, nodes.analyze_query)
+    graph.add_node(RESPOND_SMALL_TALK, nodes.respond_small_talk)
+    graph.add_node(RETRIEVE, nodes.retrieve)
+    graph.add_node(GRADE_DOCUMENTS, nodes.grade_documents)
+    graph.add_node(REWRITE_QUERY, nodes.rewrite_query)
+    graph.add_node(REFUSE, nodes.refuse)
+    graph.add_node(GENERATE, nodes.generate)
+    graph.add_node(FORMAT_CITATIONS, nodes.format_citations)
+
+    graph.add_edge(START, CHECK_INPUT)
+    graph.add_conditional_edges(
+        CHECK_INPUT, route_after_check, [REJECT_INPUT, ANALYZE_QUERY]
+    )
+    graph.add_conditional_edges(
+        ANALYZE_QUERY, route_after_analysis, [RESPOND_SMALL_TALK, RETRIEVE]
+    )
+    graph.add_edge(RETRIEVE, GRADE_DOCUMENTS)
+    graph.add_conditional_edges(
+        GRADE_DOCUMENTS,
+        make_route_after_grading(settings.max_retrieval_retries),
+        [GENERATE, REWRITE_QUERY, REFUSE],
+    )
+    graph.add_edge(REWRITE_QUERY, RETRIEVE)
+    graph.add_edge(GENERATE, FORMAT_CITATIONS)
+    for final_node in (REJECT_INPUT, RESPOND_SMALL_TALK, REFUSE, FORMAT_CITATIONS):
+        graph.add_edge(final_node, END)
+
+    return graph.compile(checkpointer=checkpointer or InMemorySaver())
