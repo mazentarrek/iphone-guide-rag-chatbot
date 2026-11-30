@@ -64,10 +64,15 @@ Passages:
 """
 
 REWRITE_SYSTEM = f"""\
-A search of the {GUIDE_NAME} found nothing relevant for a question. Rewrite the
-question once to improve the search: use different wording, synonyms, or the
-name of the feature or setting a manual would use. Return only the rewritten
-question, nothing else.
+A search of the {GUIDE_NAME} found nothing relevant for a question. Write one
+alternative search query for the SAME question: use different wording,
+synonyms, or the words a manual would use to describe it.
+
+Strict rule: keep the exact feature, app or setting the question names. Never
+replace it with a different or similar one (do not turn Face ID into Touch ID,
+or Siri into Voice Control), even if you think the guide only covers the other.
+
+Return only the search query, nothing else.
 """
 
 REWRITE_USER = "Question: {question}"

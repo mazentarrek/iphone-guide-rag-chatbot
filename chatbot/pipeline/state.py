@@ -25,7 +25,13 @@ class GraphState(TypedDict, total=False):
     question: str  # the raw latest user message
     input_error: str  # set by check_input when the message is rejected
     intent: Intent
-    standalone_question: str  # self-contained query used for retrieval
+    # The user's question made self-contained. Reranking, grading and the
+    # answer are always judged against this, even after a query rewrite.
+    standalone_question: str
+    # The text sent to the vector search. Starts equal to standalone_question;
+    # only rewrite_query changes it, so a rewrite can widen the search but can
+    # never change which question gets answered.
+    search_query: str
     documents: list[Document]  # candidates returned by the vector search
     reranked_documents: list[Document]  # best candidates after reranking
     relevant_documents: list[Document]  # chunks that passed grading
@@ -42,6 +48,7 @@ def new_turn_input(message: str) -> GraphState:
         input_error="",
         intent="question",
         standalone_question="",
+        search_query="",
         documents=[],
         reranked_documents=[],
         relevant_documents=[],

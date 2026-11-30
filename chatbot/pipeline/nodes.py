@@ -110,11 +110,19 @@ class PipelineNodes:
         except Exception:
             # Degrade gracefully: treat it as a question and search as typed.
             logger.exception("Query analysis failed; using the raw question")
-            return {"intent": "question", "standalone_question": state["question"]}
+            return {
+                "intent": "question",
+                "standalone_question": state["question"],
+                "search_query": state["question"],
+            }
 
         standalone = analysis.standalone_question.strip() or state["question"]
         logger.info("Intent=%s, standalone=%r", analysis.intent, standalone)
-        return {"intent": analysis.intent, "standalone_question": standalone}
+        return {
+            "intent": analysis.intent,
+            "standalone_question": standalone,
+            "search_query": standalone,
+        }
 
     async def respond_small_talk(self, state: GraphState) -> dict:
         """Reply to greetings and thanks without touching the document."""
@@ -127,13 +135,11 @@ class PipelineNodes:
     # --- Retrieval and grading -------------------------------------------
 
     def retrieve(self, state: GraphState) -> dict:
-        """Search the vector store with the standalone question."""
+        """Search the vector store with the current search query."""
         documents = self._vector_store.similarity_search(
-            state["standalone_question"], k=self._settings.retrieval_k
+            state["search_query"], k=self._settings.retrieval_k
         )
-        logger.info(
-            "Retrieved %d chunks for %r", len(documents), state["standalone_question"]
-        )
+        logger.info("Retrieved %d chunks for %r", len(documents), state["search_query"])
         return {"documents": documents}
 
     async def rerank(self, state: GraphState) -> dict:
@@ -201,7 +207,14 @@ class PipelineNodes:
         return {"relevant_documents": relevant}
 
     async def rewrite_query(self, state: GraphState) -> dict:
-        """Reformulate the question for one more search attempt."""
+        """Reformulate the search query for one more search attempt.
+
+        Only `search_query` changes. `standalone_question` (what the user
+        actually asked) is left as is, so reranking, grading and the answer
+        still judge chunks against the real question. Without this split, a
+        rewrite that swapped "Face ID" for "Touch ID" made Touch ID chunks look
+        relevant, and the user got Touch ID steps for a Face ID question.
+        """
         response = await self._llm.ainvoke(
             [
                 SystemMessage(content=prompts.REWRITE_SYSTEM),
@@ -212,10 +225,10 @@ class PipelineNodes:
                 ),
             ]
         )
-        rewritten = response.text.strip() or state["standalone_question"]
-        logger.info("Rewrote query to %r", rewritten)
+        rewritten = response.text.strip() or state["search_query"]
+        logger.info("Rewrote search query to %r", rewritten)
         return {
-            "standalone_question": rewritten,
+            "search_query": rewritten,
             "retry_count": state.get("retry_count", 0) + 1,
         }
 
