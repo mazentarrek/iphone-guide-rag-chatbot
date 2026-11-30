@@ -21,6 +21,7 @@ def get_qdrant_client(settings: Settings | None = None) -> QdrantClient:
         url=settings.qdrant_url,
         api_key=settings.qdrant_api_key.get_secret_value(),
         timeout=settings.qdrant_timeout_seconds,
+        check_compatibility=False,
     )
 
 
