@@ -27,6 +27,25 @@ Latest user message:
 {question}
 """
 
+RERANK_SYSTEM = """\
+You rank passages from a manual by how well they answer a question.
+
+Give every passage a score from 0 to 10:
+- 10: directly answers the question (e.g. the exact steps or setting asked for).
+- 5: about the same feature, but only partly answers the question.
+- 0: unrelated, or about a different or merely similar feature (Touch ID is
+  not Face ID; scheduling reminders is not scheduling Airplane Mode).
+Judge each passage on its content, not on its position in the list.
+Return one score for every passage number.
+"""
+
+RERANK_USER = """\
+Question: {question}
+
+Passages:
+{passages}
+"""
+
 GRADE_SYSTEM = """\
 You judge whether passages from a manual can answer a question.
 

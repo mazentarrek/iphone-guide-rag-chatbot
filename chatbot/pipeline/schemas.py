@@ -30,6 +30,28 @@ class QueryAnalysis(BaseModel):
     )
 
 
+class PassageScore(BaseModel):
+    """The reranker's score for one passage."""
+
+    id: int = Field(description="The passage number shown in square brackets.")
+    # No ge/le constraint here: the range is enforced in code (clamped), so an
+    # out-of-range score is corrected instead of failing the whole call.
+    score: int = Field(
+        description=(
+            "0 to 10: 10 = directly answers the question, 5 = related but only "
+            "partly useful, 0 = unrelated or about a different feature."
+        )
+    )
+
+
+class RerankScores(BaseModel):
+    """Relevance scores for every candidate passage, used to reorder them."""
+
+    scores: list[PassageScore] = Field(
+        description="Exactly one entry for each passage, in any order."
+    )
+
+
 class RelevanceGrades(BaseModel):
     """Which retrieved passages actually help answer the question."""
 
