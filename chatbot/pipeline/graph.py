@@ -4,11 +4,11 @@ check_input ─(invalid)─▶ reject_input ─▶ END
     │
     └─▶ analyze_query ─(small talk)─▶ respond_small_talk ─▶ END
             │
-            └─▶ retrieve ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ END
-                   ▲              │
-                   │              ├─(nothing relevant, retry left)─▶ rewrite_query ─┐
-                   └──────────────┼─────────────────────────────────────────────────┘
-                                  └─(nothing relevant, no retry left)─▶ refuse ─▶ END
+            └─▶ retrieve ─▶ rerank ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ END
+                   ▲                        │
+                   │                        ├─(nothing relevant, retry left)─▶ rewrite_query ─┐
+                   └────────────────────────┼─────────────────────────────────────────────────┘
+                                            └─(nothing relevant, no retry left)─▶ refuse ─▶ END
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from chatbot.pipeline.nodes import (
     GRADE_DOCUMENTS,
     REFUSE,
     REJECT_INPUT,
+    RERANK,
     RESPOND_SMALL_TALK,
     RETRIEVE,
     REWRITE_QUERY,
@@ -38,6 +39,7 @@ from chatbot.pipeline.nodes import (
     route_after_analysis,
     route_after_check,
 )
+from chatbot.pipeline.reranker import LLMReranker, Reranker
 from chatbot.pipeline.state import GraphState
 from chatbot.vectorstore import get_vector_store
 
@@ -47,11 +49,13 @@ def build_graph(
     llm: BaseChatModel | None = None,
     vector_store: VectorStore | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
+    reranker: Reranker | None = None,
 ) -> CompiledStateGraph:
     """Build and compile the RAG graph.
 
     Any dependency can be injected (e.g. fakes in tests); by default the real
-    chat model, the Qdrant vector store and an in-memory checkpointer are used.
+    chat model, the Qdrant vector store, an LLM reranker (unless disabled in
+    settings) and an in-memory checkpointer are used.
     The checkpointer stores each conversation's messages under its thread_id,
     which is what gives the chatbot multi-turn memory.
 
@@ -60,10 +64,14 @@ def build_graph(
             embedding model has not been ingested.
     """
     settings = settings or get_settings()
+    llm = llm or get_chat_model(settings)
+    if reranker is None and settings.reranker_enabled:
+        reranker = LLMReranker(llm)
     nodes = PipelineNodes(
-        llm=llm or get_chat_model(settings),
+        llm=llm,
         vector_store=vector_store or get_vector_store(settings),
         settings=settings,
+        reranker=reranker,
     )
 
     graph = StateGraph(GraphState)
@@ -72,6 +80,7 @@ def build_graph(
     graph.add_node(ANALYZE_QUERY, nodes.analyze_query)
     graph.add_node(RESPOND_SMALL_TALK, nodes.respond_small_talk)
     graph.add_node(RETRIEVE, nodes.retrieve)
+    graph.add_node(RERANK, nodes.rerank)
     graph.add_node(GRADE_DOCUMENTS, nodes.grade_documents)
     graph.add_node(REWRITE_QUERY, nodes.rewrite_query)
     graph.add_node(REFUSE, nodes.refuse)
@@ -85,7 +94,8 @@ def build_graph(
     graph.add_conditional_edges(
         ANALYZE_QUERY, route_after_analysis, [RESPOND_SMALL_TALK, RETRIEVE]
     )
-    graph.add_edge(RETRIEVE, GRADE_DOCUMENTS)
+    graph.add_edge(RETRIEVE, RERANK)
+    graph.add_edge(RERANK, GRADE_DOCUMENTS)
     graph.add_conditional_edges(
         GRADE_DOCUMENTS,
         make_route_after_grading(settings.max_retrieval_retries),

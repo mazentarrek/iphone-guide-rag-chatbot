@@ -42,8 +42,16 @@ class Settings(BaseSettings):
     # --- Conversation / pipeline ---
     max_input_chars: int = 1000  # longer messages are rejected before any LLM call
     history_messages: int = 6  # recent messages given to the LLM (3 turns)
-    retrieval_k: int = 6  # chunks retrieved per search
     max_retrieval_retries: int = 1  # query rewrites when nothing relevant is found
+
+    # --- Retrieval and reranking ---
+    # Vector search fetches a wide pool of candidates (cheap, but it compares
+    # question and chunk only as two separate vectors). The LLM reranker then
+    # reads the question together with every candidate and keeps the best few,
+    # so grading and generation only ever see `rerank_top_n` chunks.
+    retrieval_k: int = 12
+    rerank_top_n: int = 5
+    reranker_enabled: bool = True  # False: keep the vector search order
 
     # --- Vector store ---
     collection_prefix: str = "iphone_guide"

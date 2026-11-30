@@ -18,19 +18,24 @@ from langchain_core.vectorstores import InMemoryVectorStore
 from pydantic import Field
 
 from chatbot.config import Settings
-from chatbot.pipeline.schemas import QueryAnalysis
+from chatbot.pipeline.schemas import QueryAnalysis, RerankScores
 
 PDF_PATH = Path(__file__).resolve().parent.parent / "data" / "iphone_user_guide.pdf"
 
 
 @pytest.fixture
 def settings() -> Settings:
-    """Settings with dummy secrets, ignoring any real .env file."""
+    """Settings with dummy secrets, ignoring any real .env file.
+
+    The reranker is off by default so routing tests don't have to script its
+    scores; reranking has its own tests that switch it on or inject a fake.
+    """
     return Settings(
         _env_file=None,
         openai_api_key="sk-test",
         qdrant_url="http://localhost:6333",
         qdrant_api_key="test",
+        reranker_enabled=False,
     )
 
 
@@ -38,23 +43,29 @@ class ScriptedLLM(GenericFakeChatModel):
     """Fake chat model that returns pre-scripted replies, in order.
 
     Plain calls (small talk, rewrite, generate) pop from `messages`.
-    Structured calls pop from `analyses` (QueryAnalysis) or `grades`
-    (RelevanceGrades), so a test fully controls every decision in the graph.
+    Structured calls pop from `analyses` (QueryAnalysis), `rankings`
+    (RerankScores) or `grades` (RelevanceGrades), so a test fully controls
+    every decision in the graph.
     """
 
     analyses: list = Field(default_factory=list)
+    rankings: list = Field(default_factory=list)
     grades: list = Field(default_factory=list)
 
     def with_structured_output(self, schema, **kwargs):
-        queue = self.analyses if schema is QueryAnalysis else self.grades
+        queues = {QueryAnalysis: self.analyses, RerankScores: self.rankings}
+        queue = queues.get(schema, self.grades)
         return RunnableLambda(lambda _messages: queue.pop(0))
 
 
-def make_llm(replies: list[str], analyses: list, grades: list) -> ScriptedLLM:
+def make_llm(
+    replies: list[str], analyses: list, grades: list, rankings: list | None = None
+) -> ScriptedLLM:
     """Build a ScriptedLLM with the given replies and structured outputs."""
     llm = ScriptedLLM(messages=iter(AIMessage(content=r) for r in replies))
     llm.analyses = list(analyses)
     llm.grades = list(grades)
+    llm.rankings = list(rankings or [])
     return llm
 
 

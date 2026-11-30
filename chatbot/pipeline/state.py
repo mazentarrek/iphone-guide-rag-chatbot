@@ -26,7 +26,8 @@ class GraphState(TypedDict, total=False):
     input_error: str  # set by check_input when the message is rejected
     intent: Intent
     standalone_question: str  # self-contained query used for retrieval
-    documents: list[Document]  # chunks returned by the vector search
+    documents: list[Document]  # candidates returned by the vector search
+    reranked_documents: list[Document]  # best candidates after reranking
     relevant_documents: list[Document]  # chunks that passed grading
     retry_count: int
     answer: str
@@ -42,6 +43,7 @@ def new_turn_input(message: str) -> GraphState:
         intent="question",
         standalone_question="",
         documents=[],
+        reranked_documents=[],
         relevant_documents=[],
         retry_count=0,
         answer="",

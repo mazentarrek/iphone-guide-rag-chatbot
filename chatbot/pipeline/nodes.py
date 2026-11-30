@@ -18,6 +18,7 @@ from langchain_core.vectorstores import VectorStore
 
 from chatbot.config import Settings
 from chatbot.pipeline import prompts
+from chatbot.pipeline.reranker import Reranker
 from chatbot.pipeline.schemas import QueryAnalysis, RelevanceGrades
 from chatbot.pipeline.state import GraphState
 
@@ -31,6 +32,7 @@ REJECT_INPUT = "reject_input"
 ANALYZE_QUERY = "analyze_query"
 RESPOND_SMALL_TALK = "respond_small_talk"
 RETRIEVE = "retrieve"
+RERANK = "rerank"
 GRADE_DOCUMENTS = "grade_documents"
 REWRITE_QUERY = "rewrite_query"
 REFUSE = "refuse"
@@ -59,11 +61,16 @@ class PipelineNodes:
     """All graph nodes, sharing the same model, vector store and settings."""
 
     def __init__(
-        self, llm: BaseChatModel, vector_store: VectorStore, settings: Settings
+        self,
+        llm: BaseChatModel,
+        vector_store: VectorStore,
+        settings: Settings,
+        reranker: Reranker | None = None,
     ) -> None:
         self._llm = llm
         self._vector_store = vector_store
         self._settings = settings
+        self._reranker = reranker  # None: keep the vector search order
         self._analyzer = llm.with_structured_output(QueryAnalysis)
         self._grader = llm.with_structured_output(RelevanceGrades)
 
@@ -128,9 +135,37 @@ class PipelineNodes:
         )
         return {"documents": documents}
 
-    async def grade_documents(self, state: GraphState) -> dict:
-        """Keep only the retrieved chunks that actually help answer the question."""
+    async def rerank(self, state: GraphState) -> dict:
+        """Reorder the candidates by relevance and keep the best `rerank_top_n`.
+
+        Reranking improves which chunks the grader and the generator see, but
+        no answer depends on it: grading still filters out irrelevant chunks.
+        So if there is no reranker, or it fails, the vector search order is
+        kept instead of failing the turn.
+        """
         documents = state["documents"]
+        top_n = self._settings.rerank_top_n
+        if self._reranker is None or not documents:
+            return {"reranked_documents": documents[:top_n]}
+        try:
+            reranked = await self._reranker.arerank(
+                state["standalone_question"], documents, top_n
+            )
+        except Exception:
+            logger.exception("Reranking failed; keeping the vector search order")
+            return {"reranked_documents": documents[:top_n]}
+
+        logger.info(
+            "Reranked %d -> %d chunks (scores %s)",
+            len(documents),
+            len(reranked),
+            [d.metadata.get("rerank_score") for d in reranked],
+        )
+        return {"reranked_documents": reranked}
+
+    async def grade_documents(self, state: GraphState) -> dict:
+        """Keep only the reranked chunks that actually help answer the question."""
+        documents = state["reranked_documents"]
         if not documents:
             return {"relevant_documents": []}
         try:
@@ -148,7 +183,7 @@ class PipelineNodes:
         except Exception:
             # Degrade gracefully: keep all chunks and rely on the strict
             # generation prompt, rather than failing the whole turn.
-            logger.exception("Grading failed; keeping all retrieved chunks")
+            logger.exception("Grading failed; keeping all reranked chunks")
             return {"relevant_documents": documents}
 
         ids = sorted({i for i in grades.relevant_ids if 1 <= i <= len(documents)})
