@@ -1,0 +1,48 @@
+"""Tests for the PDF loader, run against the real iPhone User Guide."""
+
+from __future__ import annotations
+
+import pytest
+
+from chatbot.ingestion.loader import load_pdf
+from tests.conftest import PDF_PATH
+
+pytestmark = pytest.mark.skipif(not PDF_PATH.exists(), reason="guide PDF not found")
+
+
+@pytest.fixture(scope="module")
+def paragraphs():
+    return load_pdf(PDF_PATH)
+
+
+def test_excluded_pages_are_skipped(paragraphs):
+    pages = {p.metadata["page"] for p in paragraphs}
+    assert not pages & {1, 2, 3, 4, 5, 6, 7, 162}
+
+
+def test_pages_are_one_based_and_match_printed_numbers(paragraphs):
+    airplane = next(
+        p for p in paragraphs if p.page_content.startswith("Turn on Airplane Mode")
+    )
+    assert airplane.metadata["page"] == 40
+
+
+def test_section_carries_across_page_break(paragraphs):
+    """Top of page 40 continues the battery section that starts on page 39."""
+    first_on_40 = next(p for p in paragraphs if p.metadata["page"] == 40)
+    assert first_on_40.metadata["section"] == "Charge and monitor the battery"
+
+
+def test_new_chapter_resets_section(paragraphs):
+    """Weather has no section headings, so it must not inherit Camera's last one."""
+    weather = [p for p in paragraphs if p.metadata["chapter"] == "Weather"]
+    assert weather
+    assert all(p.metadata["section"] == "Weather" for p in weather)
+
+
+def test_footers_are_removed(paragraphs):
+    assert not any(p.page_content.startswith("Chapter 3 Basics") for p in paragraphs)
+
+
+def test_doubled_bullets_are_cleaned(paragraphs):
+    assert not any("••" in p.page_content for p in paragraphs)

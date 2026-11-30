@@ -1,0 +1,89 @@
+"""End-to-end routing tests for the LangGraph pipeline with a scripted LLM.
+
+Each test scripts the LLM's decisions and checks which path the graph took
+and what the user would see. No network calls are made.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from chatbot.pipeline.graph import build_graph
+from chatbot.pipeline.prompts import REFUSAL_MESSAGE
+from chatbot.pipeline.schemas import QueryAnalysis, RelevanceGrades
+from chatbot.pipeline.state import new_turn_input
+from tests.conftest import make_llm
+
+CONFIG = {"configurable": {"thread_id": "test"}}
+
+
+def question(text: str) -> QueryAnalysis:
+    return QueryAnalysis(intent="question", standalone_question=text)
+
+
+def grades(*ids: int) -> RelevanceGrades:
+    return RelevanceGrades(target="feature", relevant_ids=list(ids))
+
+
+async def run(graph, message: str) -> dict:
+    return await graph.ainvoke(new_turn_input(message), CONFIG)
+
+
+@pytest.mark.asyncio
+async def test_small_talk_skips_retrieval(settings, vector_store):
+    llm = make_llm(
+        ["Hi there!"], [QueryAnalysis(intent="small_talk", standalone_question="")], []
+    )
+    state = await run(build_graph(settings, llm, vector_store), "hello")
+    assert state["answer"] == "Hi there!"
+    assert state["documents"] == [] and state["sources"] == []
+
+
+@pytest.mark.asyncio
+async def test_relevant_chunks_produce_cited_answer(settings, vector_store):
+    llm = make_llm(
+        ["Open Control Center [1]."], [question("Airplane Mode?")], [grades(1)]
+    )
+    state = await run(
+        build_graph(settings, llm, vector_store), "How do I turn on Airplane Mode?"
+    )
+    assert state["answer"] == "Open Control Center [1]."
+    assert len(state["sources"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_nothing_relevant_retries_once_then_refuses(settings, vector_store):
+    llm = make_llm(
+        ["Face ID setup?"], [question("How do I use Face ID?")], [grades(), grades()]
+    )
+    state = await run(build_graph(settings, llm, vector_store), "How do I use Face ID?")
+    assert state["answer"] == REFUSAL_MESSAGE
+    assert state["retry_count"] == 1
+    assert state["sources"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["   ", "x" * 1500])
+async def test_invalid_input_is_rejected_without_llm_calls(
+    settings, vector_store, message
+):
+    llm = make_llm([], [], [])  # any LLM call would fail: the queues are empty
+    state = await run(build_graph(settings, llm, vector_store), message)
+    assert state["input_error"] in {"empty", "too_long"}
+
+
+@pytest.mark.asyncio
+async def test_per_turn_state_is_reset_but_history_is_kept(settings, vector_store):
+    llm = make_llm(
+        ["Open Control Center [1].", "Hello!"],
+        [
+            question("Airplane Mode?"),
+            QueryAnalysis(intent="small_talk", standalone_question=""),
+        ],
+        [grades(1)],
+    )
+    graph = build_graph(settings, llm, vector_store)
+    await run(graph, "How do I turn on Airplane Mode?")
+    state = await run(graph, "thanks")
+    assert state["sources"] == []  # nothing leaks from the previous turn
+    assert len(state["messages"]) == 4  # two user messages + two replies
