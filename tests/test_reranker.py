@@ -6,6 +6,8 @@ model's scores: sorting, validation of its output, and the fallback path.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from langchain_core.documents import Document
 
@@ -96,6 +98,14 @@ class FailingReranker:
         raise RuntimeError("reranker unavailable")
 
 
+class SlowReranker:
+    """Fake reranker that takes longer than the configured timeout."""
+
+    async def arerank(self, query, documents, top_n):
+        await asyncio.sleep(5)
+        return list(reversed(documents))[:top_n]
+
+
 async def run(graph, message: str) -> dict:
     return await graph.ainvoke(new_turn_input(message), CONFIG)
 
@@ -160,3 +170,19 @@ async def test_enabled_setting_uses_the_llm_reranker(settings, vector_store):
     assert len(best) == 1
     assert best[0].page_content == state["documents"][2].page_content
     assert best[0].metadata["rerank_score"] == 9
+
+
+@pytest.mark.asyncio
+async def test_slow_reranker_times_out_to_vector_order(settings, vector_store):
+    settings = settings.model_copy(
+        update={"retrieval_k": 3, "rerank_top_n": 2, "rerank_timeout_seconds": 0.05}
+    )
+    llm = make_llm(["Answer [1]."], [question("Airplane Mode?")], [grades(1)])
+    graph = build_graph(settings, llm, vector_store, reranker=SlowReranker())
+
+    started = asyncio.get_running_loop().time()
+    state = await run(graph, "How do I turn on Airplane Mode?")
+
+    assert asyncio.get_running_loop().time() - started < 2  # did not wait 5 s
+    assert state["reranked_documents"] == state["documents"][:2]
+    assert state["answer"] == "Answer [1]."

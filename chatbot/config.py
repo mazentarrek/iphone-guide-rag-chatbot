@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     retrieval_k: int = 12
     rerank_top_n: int = 5
     reranker_enabled: bool = True  # False: keep the vector search order
+    # A rerank call normally takes 1-2 s. If the API is slow, give up and keep
+    # the vector search order rather than risk the 15 s response budget.
+    rerank_timeout_seconds: float = 5.0
 
     # --- Vector store ---
     collection_prefix: str = "iphone_guide"

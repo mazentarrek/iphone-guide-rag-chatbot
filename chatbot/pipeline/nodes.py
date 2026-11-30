@@ -8,6 +8,7 @@ Dependencies (chat model, vector store, settings) are injected through the
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 
@@ -140,17 +141,25 @@ class PipelineNodes:
 
         Reranking improves which chunks the grader and the generator see, but
         no answer depends on it: grading still filters out irrelevant chunks.
-        So if there is no reranker, or it fails, the vector search order is
-        kept instead of failing the turn.
+        So if there is no reranker, or it fails or is too slow, the vector
+        search order is kept instead of failing (or delaying) the turn.
         """
         documents = state["documents"]
         top_n = self._settings.rerank_top_n
         if self._reranker is None or not documents:
             return {"reranked_documents": documents[:top_n]}
         try:
-            reranked = await self._reranker.arerank(
-                state["standalone_question"], documents, top_n
+            # wait_for cancels the call (and its HTTP request) on timeout.
+            reranked = await asyncio.wait_for(
+                self._reranker.arerank(state["standalone_question"], documents, top_n),
+                timeout=self._settings.rerank_timeout_seconds,
             )
+        except TimeoutError:
+            logger.warning(
+                "Reranking timed out after %.1fs; keeping the vector search order",
+                self._settings.rerank_timeout_seconds,
+            )
+            return {"reranked_documents": documents[:top_n]}
         except Exception:
             logger.exception("Reranking failed; keeping the vector search order")
             return {"reranked_documents": documents[:top_n]}
