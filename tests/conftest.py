@@ -36,6 +36,10 @@ def settings() -> Settings:
         qdrant_url="http://localhost:6333",
         qdrant_api_key="test",
         reranker_enabled=False,
+        # Explicit values beat environment variables, so a LANGSMITH_* variable
+        # on the developer's machine can't switch tracing on in tests.
+        langsmith_tracing=False,
+        langsmith_api_key=None,
     )
 
 
