@@ -1,0 +1,248 @@
+"""The steps (nodes) of the RAG graph and the decisions (routes) between them.
+
+Each node does one job and returns only the state keys it changes. LLM-backed
+nodes are async so the UI can stream tokens while other users are served.
+Dependencies (chat model, vector store, settings) are injected through the
+`PipelineNodes` constructor, which keeps the nodes easy to test with fakes.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+
+from langchain_core.documents import Document
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.vectorstores import VectorStore
+
+from chatbot.config import Settings
+from chatbot.pipeline import prompts
+from chatbot.pipeline.schemas import QueryAnalysis, RelevanceGrades
+from chatbot.pipeline.state import GraphState
+
+logger = logging.getLogger(__name__)
+
+CITATION_PATTERN = re.compile(r"\[(\d+)\]")
+
+# Node names, shared by the graph builder and the UI (which streams some nodes).
+CHECK_INPUT = "check_input"
+REJECT_INPUT = "reject_input"
+ANALYZE_QUERY = "analyze_query"
+RESPOND_SMALL_TALK = "respond_small_talk"
+RETRIEVE = "retrieve"
+GRADE_DOCUMENTS = "grade_documents"
+REWRITE_QUERY = "rewrite_query"
+REFUSE = "refuse"
+GENERATE = "generate"
+FORMAT_CITATIONS = "format_citations"
+
+
+def _format_history(messages: list[AnyMessage], limit: int) -> str:
+    """Render the recent conversation (excluding the latest message) as text."""
+    previous = messages[:-1][-limit:] if limit > 0 else []
+    if not previous:
+        return "(no previous messages)"
+    lines = []
+    for message in previous:
+        role = "User" if isinstance(message, HumanMessage) else "Assistant"
+        lines.append(f"{role}: {message.text}")
+    return "\n".join(lines)
+
+
+def _answer(text: str) -> dict:
+    """State update for a final reply: store it and add it to the history."""
+    return {"answer": text, "messages": [AIMessage(content=text)]}
+
+
+class PipelineNodes:
+    """All graph nodes, sharing the same model, vector store and settings."""
+
+    def __init__(
+        self, llm: BaseChatModel, vector_store: VectorStore, settings: Settings
+    ) -> None:
+        self._llm = llm
+        self._vector_store = vector_store
+        self._settings = settings
+        self._analyzer = llm.with_structured_output(QueryAnalysis)
+        self._grader = llm.with_structured_output(RelevanceGrades)
+
+    # --- Input validation (no LLM) ---------------------------------------
+
+    def check_input(self, state: GraphState) -> dict:
+        """Reject empty or overly long messages before spending any LLM calls."""
+        question = state["question"].strip()
+        if not question:
+            return {"input_error": "empty"}
+        if len(question) > self._settings.max_input_chars:
+            return {"input_error": "too_long"}
+        return {"input_error": ""}
+
+    def reject_input(self, state: GraphState) -> dict:
+        """Reply with a fixed message explaining why the input was rejected."""
+        template = prompts.INVALID_INPUT_MESSAGES[state["input_error"]]
+        return _answer(template.format(max_chars=self._settings.max_input_chars))
+
+    # --- Understanding the message ---------------------------------------
+
+    async def analyze_query(self, state: GraphState) -> dict:
+        """Classify the intent and rewrite the question to stand on its own."""
+        history = _format_history(state["messages"], self._settings.history_messages)
+        try:
+            analysis: QueryAnalysis = await self._analyzer.ainvoke(
+                [
+                    SystemMessage(content=prompts.ANALYZE_SYSTEM),
+                    HumanMessage(
+                        content=prompts.ANALYZE_USER.format(
+                            history=history, question=state["question"]
+                        )
+                    ),
+                ]
+            )
+        except Exception:
+            # Degrade gracefully: treat it as a question and search as typed.
+            logger.exception("Query analysis failed; using the raw question")
+            return {"intent": "question", "standalone_question": state["question"]}
+
+        standalone = analysis.standalone_question.strip() or state["question"]
+        logger.info("Intent=%s, standalone=%r", analysis.intent, standalone)
+        return {"intent": analysis.intent, "standalone_question": standalone}
+
+    async def respond_small_talk(self, state: GraphState) -> dict:
+        """Reply to greetings and thanks without touching the document."""
+        history = state["messages"][-self._settings.history_messages :]
+        response = await self._llm.ainvoke(
+            [SystemMessage(content=prompts.SMALL_TALK_SYSTEM), *history]
+        )
+        return _answer(response.text)
+
+    # --- Retrieval and grading -------------------------------------------
+
+    def retrieve(self, state: GraphState) -> dict:
+        """Search the vector store with the standalone question."""
+        documents = self._vector_store.similarity_search(
+            state["standalone_question"], k=self._settings.retrieval_k
+        )
+        logger.info(
+            "Retrieved %d chunks for %r", len(documents), state["standalone_question"]
+        )
+        return {"documents": documents}
+
+    async def grade_documents(self, state: GraphState) -> dict:
+        """Keep only the retrieved chunks that actually help answer the question."""
+        documents = state["documents"]
+        if not documents:
+            return {"relevant_documents": []}
+        try:
+            grades: RelevanceGrades = await self._grader.ainvoke(
+                [
+                    SystemMessage(content=prompts.GRADE_SYSTEM),
+                    HumanMessage(
+                        content=prompts.GRADE_USER.format(
+                            question=state["standalone_question"],
+                            passages=prompts.format_passages(documents),
+                        )
+                    ),
+                ]
+            )
+        except Exception:
+            # Degrade gracefully: keep all chunks and rely on the strict
+            # generation prompt, rather than failing the whole turn.
+            logger.exception("Grading failed; keeping all retrieved chunks")
+            return {"relevant_documents": documents}
+
+        ids = sorted({i for i in grades.relevant_ids if 1 <= i <= len(documents)})
+        relevant = [documents[i - 1] for i in ids]
+        logger.info("Graded %d/%d chunks as relevant", len(relevant), len(documents))
+        return {"relevant_documents": relevant}
+
+    async def rewrite_query(self, state: GraphState) -> dict:
+        """Reformulate the question for one more search attempt."""
+        response = await self._llm.ainvoke(
+            [
+                SystemMessage(content=prompts.REWRITE_SYSTEM),
+                HumanMessage(
+                    content=prompts.REWRITE_USER.format(
+                        question=state["standalone_question"]
+                    )
+                ),
+            ]
+        )
+        rewritten = response.text.strip() or state["standalone_question"]
+        logger.info("Rewrote query to %r", rewritten)
+        return {
+            "standalone_question": rewritten,
+            "retry_count": state.get("retry_count", 0) + 1,
+        }
+
+    # --- Answering --------------------------------------------------------
+
+    def refuse(self, state: GraphState) -> dict:
+        """Fixed 'not in the guide' reply: no LLM, so nothing can be invented."""
+        return _answer(prompts.REFUSAL_MESSAGE)
+
+    async def generate(self, state: GraphState) -> dict:
+        """Answer from the relevant chunks only, citing them as [n]."""
+        response = await self._llm.ainvoke(
+            [
+                SystemMessage(content=prompts.GENERATE_SYSTEM),
+                HumanMessage(
+                    content=prompts.GENERATE_USER.format(
+                        passages=prompts.format_passages(state["relevant_documents"]),
+                        question=state["standalone_question"],
+                    )
+                ),
+            ]
+        )
+        return _answer(response.text)
+
+    def format_citations(self, state: GraphState) -> dict:
+        """Build the sources list from chunk metadata, never from the LLM's text.
+
+        Only the [n] markers that point at a real passage are kept, so a
+        citation can never refer to a page the model wasn't given. If the
+        model cited nothing, all graded-relevant passages are listed, since
+        they were the only material it was allowed to use.
+        """
+        documents: list[Document] = state["relevant_documents"]
+        cited = {int(n) for n in CITATION_PATTERN.findall(state["answer"])}
+        ids = sorted(i for i in cited if 1 <= i <= len(documents))
+        if not ids:
+            ids = list(range(1, len(documents) + 1))
+
+        sources = [
+            {
+                "id": i,
+                "pages": documents[i - 1].metadata["pages"],
+                "heading_path": documents[i - 1].metadata["heading_path"],
+            }
+            for i in ids
+        ]
+        return {"sources": sources}
+
+
+# --- Routing (the conditional edges) --------------------------------------
+
+
+def route_after_check(state: GraphState) -> str:
+    """Rejected input gets a fixed reply; valid input continues."""
+    return REJECT_INPUT if state.get("input_error") else ANALYZE_QUERY
+
+
+def route_after_analysis(state: GraphState) -> str:
+    """Small talk skips retrieval entirely."""
+    return RESPOND_SMALL_TALK if state.get("intent") == "small_talk" else RETRIEVE
+
+
+def make_route_after_grading(max_retries: int):
+    """Build the grading router with the configured retry limit."""
+
+    def route_after_grading(state: GraphState) -> str:
+        """Answer if anything is relevant; otherwise retry once, then refuse."""
+        if state.get("relevant_documents"):
+            return GENERATE
+        if state.get("retry_count", 0) < max_retries:
+            return REWRITE_QUERY
+        return REFUSE
+
+    return route_after_grading
