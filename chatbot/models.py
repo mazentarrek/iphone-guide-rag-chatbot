@@ -7,6 +7,8 @@ environment (and re-running ingestion), not editing code.
 
 from __future__ import annotations
 
+import warnings
+
 from langchain.chat_models import init_chat_model
 from langchain.embeddings import init_embeddings
 from langchain_core.embeddings import Embeddings
@@ -15,6 +17,15 @@ from langchain_core.language_models import BaseChatModel
 from chatbot.config import Settings, get_settings
 
 DIMENSION_PROBE_TEXT = "dimension probe"
+
+# langchain-openai's structured output stores the parsed Pydantic object in a
+# response field named `parsed` that is typed as None. Pydantic then emits a
+# harmless "serializer warnings" UserWarning on every structured call (about
+# four per question), flooding the logs. Only warnings about that `parsed`
+# field are silenced; any other serializer warning still shows.
+# `[\s\S]*` spans the line breaks inside the warning text.
+PARSED_FIELD_WARNING = r"Pydantic serializer warnings:[\s\S]*field_name='parsed'"
+warnings.filterwarnings("ignore", message=PARSED_FIELD_WARNING, category=UserWarning)
 
 
 def get_embeddings(settings: Settings | None = None) -> Embeddings:
