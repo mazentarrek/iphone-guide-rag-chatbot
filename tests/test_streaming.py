@@ -46,7 +46,9 @@ async def test_refusal_is_a_reply_without_tokens(settings, vector_store):
     events = await collect(build_graph(settings, llm, vector_store), "Face ID?")
 
     assert not any(isinstance(e, Token) for e in events)
-    assert replies(events) == [Reply(answer=REFUSAL_MESSAGE, sources=[])]
+    [reply] = replies(events)
+    assert (reply.answer, reply.sources) == (REFUSAL_MESSAGE, [])
+    assert reply.standalone_question == "Face ID?"
 
 
 @pytest.mark.asyncio

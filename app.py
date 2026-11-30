@@ -1,11 +1,13 @@
 """Chainlit entry point: a thin layer between the chat UI and the RAG graph.
 
-This file only handles the conversation plumbing (sessions, streaming, error
-messages). All retrieval and answering logic lives in `chatbot.pipeline`.
+This file only handles the conversation plumbing (sessions, streaming, the
+PDF download button, error messages). All retrieval and answering logic lives
+in `chatbot.pipeline`.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from functools import lru_cache
@@ -14,6 +16,7 @@ import chainlit as cl
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
 
+from chatbot.export import build_answer_pdf
 from chatbot.pipeline.citations import format_sources
 from chatbot.pipeline.graph import build_graph
 from chatbot.pipeline.streaming import Reply, Token, stream_turn
@@ -30,6 +33,9 @@ try:
     configure_tracing()
 except ValidationError:
     logger.warning("Tracing not configured: settings could not be loaded")
+
+PDF_ACTION = "download_pdf"
+PDF_ERROR_MESSAGE = "Sorry, the PDF could not be created. Please try again."
 
 STARTUP_ERROR_MESSAGE = (
     "The assistant could not start: the document index is unavailable. "
@@ -82,7 +88,7 @@ async def handle_message(message: cl.Message) -> None:
             if isinstance(event, Token):
                 await reply.stream_token(event.text)
             elif not sent:
-                await _finish_reply(reply, event)
+                await _finish_reply(reply, message.content, event)
                 sent = True
                 logger.info("Reply ready in %.1fs", time.perf_counter() - started)
     except Exception:
@@ -98,11 +104,59 @@ async def handle_message(message: cl.Message) -> None:
     logger.info("Turn completed in %.1fs", time.perf_counter() - started)
 
 
-async def _finish_reply(reply: cl.Message, event: Reply) -> None:
-    """Complete the reply message: fixed text if nothing streamed, then sources."""
+async def _finish_reply(reply: cl.Message, question: str, event: Reply) -> None:
+    """Complete the reply: fixed text if nothing streamed, sources, PDF button."""
     if not reply.content:  # refusals and input errors are not streamed
         reply.content = event.answer
     sources = format_sources(event.sources)
     if sources:
         await reply.stream_token(f"\n\n{sources}")
+        # Only answers grounded in the guide (they have sources) get a PDF.
+        # The payload travels to the browser and back with the click, so the
+        # server keeps no per-answer state. Editing it would only change the
+        # PDF the same user gets back, so it is safe to trust here.
+        reply.actions = [
+            cl.Action(
+                name=PDF_ACTION,
+                label="Download as PDF",
+                icon="download",
+                payload={
+                    "question": question,
+                    "standalone_question": event.standalone_question,
+                    "answer": event.answer,
+                    "sources": event.sources,
+                },
+            )
+        ]
     await reply.send()
+
+
+@cl.action_callback(PDF_ACTION)
+async def download_pdf(action: cl.Action) -> None:
+    """Build the PDF for the clicked answer and send it as a downloadable file."""
+    payload = action.payload
+    try:
+        # ReportLab is CPU-bound: run it off the event loop so other users'
+        # sessions keep streaming while the PDF is built.
+        pdf = await asyncio.to_thread(
+            build_answer_pdf,
+            payload["question"],
+            payload["answer"],
+            payload["sources"],
+            payload.get("standalone_question", ""),
+        )
+    except Exception:
+        logger.exception("PDF export failed")
+        await cl.Message(content=PDF_ERROR_MESSAGE).send()
+        return
+    await cl.Message(
+        content="Here is the answer as a PDF:",
+        elements=[
+            cl.File(
+                name="iphone-guide-answer.pdf",
+                content=pdf,
+                mime="application/pdf",
+                display="inline",
+            )
+        ],
+    ).send()

@@ -49,10 +49,12 @@ class Token:
 
 @dataclass(frozen=True)
 class Reply:
-    """The finished reply: full answer text and its citations."""
+    """The finished reply: full answer text, its citations, and the question
+    as the assistant understood it (empty for small talk and input errors)."""
 
     answer: str
     sources: list[dict] = field(default_factory=list)
+    standalone_question: str = ""
 
 
 async def stream_turn(
@@ -63,7 +65,7 @@ async def stream_turn(
     Callers must keep iterating after the `Reply`: the graph then runs the
     memory step, and stopping early would cancel it.
     """
-    answer, sources = "", []
+    answer, sources, standalone = "", [], ""
     async for mode, data in graph.astream(
         new_turn_input(message), config, stream_mode=["messages", "updates"]
     ):
@@ -83,5 +85,8 @@ async def stream_turn(
             update = update or {}
             answer = update.get("answer", answer)
             sources = update.get("sources", sources)
+            standalone = update.get("standalone_question", standalone)
             if node in REPLY_NODES:
-                yield Reply(answer=answer, sources=sources)
+                yield Reply(
+                    answer=answer, sources=sources, standalone_question=standalone
+                )
