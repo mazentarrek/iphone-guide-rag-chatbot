@@ -12,15 +12,25 @@ from functools import lru_cache
 import chainlit as cl
 from langchain_core.messages import AIMessageChunk
 from langgraph.graph.state import CompiledStateGraph
+from pydantic import ValidationError
 
 from chatbot.pipeline.citations import format_sources
 from chatbot.pipeline.graph import build_graph
 from chatbot.pipeline.nodes import GENERATE, RESPOND_SMALL_TALK
 from chatbot.pipeline.state import new_turn_input
+from chatbot.tracing import configure_tracing, turn_config
 from chatbot.vectorstore import CollectionNotFoundError
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("app")
+
+# Must run before any model is called: LangChain reads LANGSMITH_* from the
+# environment when it starts a run. If the settings are invalid (e.g. a missing
+# API key), don't crash on import: start_chat reports the problem to the user.
+try:
+    configure_tracing()
+except ValidationError:
+    logger.warning("Tracing not configured: settings could not be loaded")
 
 # Only these nodes produce user-facing text worth streaming token by token.
 # (The analysis and grading LLM calls return JSON the user should never see.)
@@ -61,7 +71,7 @@ async def start_chat() -> None:
 @cl.on_message
 async def handle_message(message: cl.Message) -> None:
     """Run the graph for one user message, streaming the answer as it is written."""
-    config = {"configurable": {"thread_id": cl.context.session.id}}
+    config = turn_config(cl.context.session.id)
     reply = cl.Message(content="")
 
     try:

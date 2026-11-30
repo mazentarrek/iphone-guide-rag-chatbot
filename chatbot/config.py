@@ -56,6 +56,13 @@ class Settings(BaseSettings):
     # the vector search order rather than risk the 15 s response budget.
     rerank_timeout_seconds: float = 5.0
 
+    # --- Observability (optional) ---
+    # LangSmith tracing: one trace per chat turn with a child run per graph
+    # node. Off unless LANGSMITH_TRACING=true and LANGSMITH_API_KEY are set.
+    langsmith_tracing: bool = False
+    langsmith_api_key: SecretStr | None = None
+    langsmith_project: str = "iphone-guide-rag-chatbot"
+
     # --- Vector store ---
     collection_prefix: str = "iphone_guide"
     qdrant_timeout_seconds: int = 30
