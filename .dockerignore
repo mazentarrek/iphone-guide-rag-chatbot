@@ -1,0 +1,35 @@
+# Files Docker never sends to the build, so they can't end up in the image.
+
+# Secrets: keys are injected at runtime with --env-file, never built in.
+.env
+.env.*
+
+# Local environment and caches (the image builds its own .venv from uv.lock).
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Version control and editor files.
+.git/
+.gitignore
+.gitattributes
+.vscode/
+.idea/
+
+# Chainlit runtime files (regenerated inside the container).
+.files/
+.chainlit/translations/
+
+# Not needed at runtime: the index is already in Qdrant Cloud.
+data/
+scripts/
+tests/
+scratch/
+
+# Docs and Docker files themselves.
+*.md
+!chainlit.md
+Dockerfile
+.dockerignore
