@@ -1,0 +1,59 @@
+"""Application settings, read from environment variables (and `.env` locally).
+
+Every setting the app or the ingestion script needs is declared here once, with
+its type. Missing or malformed values fail at startup with a clear message
+instead of halfway through a request. Secrets use `SecretStr`, so they are
+masked if a Settings object is ever printed or logged.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Typed settings. Field names map to upper-case environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    # --- Secrets (required, no defaults) ---
+    openai_api_key: SecretStr
+    qdrant_url: str
+    qdrant_api_key: SecretStr
+
+    # --- Models ---
+    # "provider:model" string understood by LangChain's init_embeddings.
+    embedding_model: str = "openai:text-embedding-3-small"
+
+    # --- Vector store ---
+    collection_prefix: str = "iphone_guide"
+    qdrant_timeout_seconds: int = 30
+
+    # --- Ingestion ---
+    pdf_path: Path = Path("data/iphone_user_guide.pdf")
+    embedding_batch_size: int = 64
+
+    @property
+    def collection_name(self) -> str:
+        """Collection name that includes the embedding model.
+
+        Vectors from different embedding models are not comparable, so each
+        model gets its own collection. If the configured model changes, the
+        app looks for a different collection and fails clearly if it has not
+        been ingested, instead of silently comparing incompatible vectors.
+        """
+        model = re.sub(r"[^A-Za-z0-9_-]", "-", self.embedding_model)
+        return f"{self.collection_prefix}__{model}"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return the settings, read once and reused (cached)."""
+    return Settings()
