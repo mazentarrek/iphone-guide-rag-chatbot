@@ -87,3 +87,26 @@ async def test_per_turn_state_is_reset_but_history_is_kept(settings, vector_stor
     state = await run(graph, "thanks")
     assert state["sources"] == []  # nothing leaks from the previous turn
     assert len(state["messages"]) == 4  # two user messages + two replies
+
+
+@pytest.mark.asyncio
+async def test_rewrite_changes_only_the_search_query(settings, vector_store):
+    # The rewriter swaps the feature (the real Face ID -> Touch ID failure).
+    llm = make_llm(
+        ["How do I set up Touch ID?", "Answer [1]."],
+        [question("How do I use Face ID?")],
+        [grades(), grades(1)],
+    )
+    state = await run(build_graph(settings, llm, vector_store), "How do I use Face ID?")
+
+    assert state["search_query"] == "How do I set up Touch ID?"
+    assert state["standalone_question"] == "How do I use Face ID?"
+    # The second grading (after the rewrite) still judges the user's question.
+    grading_prompts = [
+        messages[-1].content
+        for schema, messages in llm.structured_inputs
+        if schema is RelevanceGrades
+    ]
+    assert len(grading_prompts) == 2
+    assert all("Question: How do I use Face ID?" in p for p in grading_prompts)
+    assert not any("Touch ID" in p.split("Passages:")[0] for p in grading_prompts)
