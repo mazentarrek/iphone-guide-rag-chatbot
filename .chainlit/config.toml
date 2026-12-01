@@ -114,9 +114,10 @@ reaction_on_message_received = false
 
 [UI]
 # Name of the assistant.
-name = "Assistant"
+name = "iPhone Guide Assistant"
 
-# default_theme = "dark"
+# Henkel-style branding: white background, red accents (public/theme.json).
+default_theme = "light"
 
 # Force a specific language for all users (e.g., "en-US", "he-IL", "fr-FR")
 # If not set, the browser's language will be used
@@ -136,7 +137,7 @@ name = "Assistant"
 confirm_new_chat = true
 
 # Description of the assistant. This is used for HTML tags.
-# description = ""
+description = "Answers questions about the iPhone User Guide (iOS 7.1) with page citations."
 
 # Chain of Thought (CoT) display mode. Can be "hidden", "tool_call" or "full".
 cot = "full"

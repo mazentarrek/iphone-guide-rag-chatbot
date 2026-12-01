@@ -38,6 +38,7 @@ RUN uv sync --locked --no-dev --no-install-project --no-cache
 COPY --chown=appuser:appuser chatbot/ ./chatbot/
 COPY --chown=appuser:appuser app.py chainlit.md ./
 COPY --chown=appuser:appuser .chainlit/config.toml ./.chainlit/config.toml
+COPY --chown=appuser:appuser public/ ./public/
 
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
