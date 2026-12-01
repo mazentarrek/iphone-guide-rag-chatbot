@@ -10,6 +10,10 @@ across page breaks so that text continuing onto a new page keeps its section.
 Small icons drawn inside sentences ("then tap ✈.") are vector drawings, not
 text, so plain extraction loses them ("then tap ."). They are detected by
 position and replaced with an "[icon]" marker ("then tap [icon].").
+
+Bold text (step titles, "Note:" labels) is kept as Markdown bold, so a chunk
+shows "**Turn on Airplane Mode.** Swipe up…" in the passage panel and the
+model sees where each step starts.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ import pymupdf
 from langchain_core.documents import Document
 
 TEXT_BLOCK_TYPE = 0  # PyMuPDF block type for text (1 = image)
+BOLD = "**"  # Markdown bold marker
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,10 @@ class LoaderConfig:
     icon_max_size: float = 20.0  # larger shapes are screenshots and figures
     icon_max_gap: float = 3.0  # distance between the icon and its text
     icon_marker: str = "[icon]"
+    # Body spans in a font whose name contains this (case-insensitive) are
+    # kept as Markdown bold: step titles ("Set up the Touch ID sensor."),
+    # "Note:" / "Important:" labels and table headers.
+    bold_font_keyword: str = "bold"
 
 
 class SpanKind(Enum):
@@ -149,18 +158,39 @@ def _join_lines(lines: list[str]) -> str:
 
     A line ending in a hyphen is joined without a space, so a compound word
     broken across lines ("high-" / "power") becomes "high-power".
+
+    Bold spans arrive wrapped one by one, so neighbouring bold pieces are
+    merged: "**Set up the**" + "**Touch ID sensor.**" becomes one bold phrase.
     """
     text = ""
     for line in lines:
         line = line.strip()
         if not line:
             continue
-        if text and not text.endswith("-"):
+        if text and not text.rstrip(BOLD[0]).endswith("-"):
             text += " "
         text += line
     # Bullets are drawn twice in this PDF (two overlapping glyphs): keep one.
     text = re.sub(r"•+\s*", "• ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s+", " ", text).strip()
+    return text.replace(BOLD + BOLD, "").replace(f"{BOLD} {BOLD}", " ")
+
+
+def _is_bold(span: dict, config: LoaderConfig) -> bool:
+    return config.bold_font_keyword in span["font"].lower()
+
+
+def _bold(text: str) -> str:
+    """Wrap text in Markdown bold, keeping its outer spaces outside the markers.
+
+    Markdown ignores "**Note: **" (a space before the closing marker), so
+    "Note:  " becomes "**Note:**  ".
+    """
+    core = text.strip()
+    if not core:
+        return text
+    start = text.index(core)
+    return f"{text[:start]}{BOLD}{core}{BOLD}{text[start + len(core) :]}"
 
 
 def _apply_heading(
@@ -254,6 +284,8 @@ def load_pdf(path: str | Path, config: LoaderConfig | None = None) -> list[Docum
                             continue
 
                         if kind is SpanKind.BODY:
+                            if _is_bold(span, config):
+                                text = _bold(text)
                             if icon_pending:
                                 text = _with_icon(text, config)
                                 icon_pending = False
