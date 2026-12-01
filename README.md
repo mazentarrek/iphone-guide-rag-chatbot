@@ -167,6 +167,8 @@ scored 10, every other candidate 0–2.
 `analyze_query` classifies each message as a question or small talk
 (greetings, thanks, "that was helpful", "what can you do?"). Small talk skips
 retrieval entirely and gets a short reply that is not allowed to state facts.
+The small-talk step only sees the latest message, not the conversation, so it
+can't comment on an earlier answer with knowledge from outside the guide.
 A message that mixes both ("thanks! and how do I turn on Wi-Fi?") is treated
 as a question, so it still gets a cited answer.
 
@@ -328,7 +330,7 @@ every fourth turn, which runs after the reply has been sent.
 uv run pytest
 ```
 
-56 tests, no API keys or network needed: the LLM is a scripted fake that
+57 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
@@ -336,7 +338,7 @@ vector store. They cover:
 |---|---|
 | `test_loader.py`, `test_chunking.py` | Section detection, page numbers, chunk boundaries and metadata (against the real PDF) |
 | `test_citations.py` | Sources come from metadata; invented `[n]` markers are dropped |
-| `test_graph.py` | Every route: small talk, answer, retry then refuse, invalid input, per-turn reset; grading still judges the user's question after a query rewrite |
+| `test_graph.py` | Every route: small talk, answer, retry then refuse, invalid input, per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message |
 | `test_reranker.py` | Score ordering, ties, invalid model output, fallback on error and on timeout, reranking again on retry |
 | `test_memory.py` | Summary folding, history bounded over 16 turns, summary reaches query analysis, failed summary keeps history |
 | `test_streaming.py` | Tokens then exactly one reply; the reply arrives before the memory step |
