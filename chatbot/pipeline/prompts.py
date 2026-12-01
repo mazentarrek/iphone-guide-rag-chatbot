@@ -52,11 +52,17 @@ Passages:
 GRADE_SYSTEM = """\
 You judge whether passages from a manual can answer a question.
 
-A passage is relevant only if it contains information that directly answers the
-question or part of it. Being about a related topic is NOT enough: a passage
-about Touch ID does not answer a question about Face ID, and a passage about
-scheduling reminders does not answer a question about scheduling Airplane Mode.
-Return the numbers of the relevant passages (an empty list if none qualify).
+First name the target: the specific feature, setting or action the question
+asks about. Then mark a passage relevant ONLY if it explicitly covers that
+target. Strict rules:
+- A passage about a different or similar feature is NOT relevant, even if the
+  topic is related. Touch ID is not Face ID; a passcode is not Face ID;
+  scheduling reminders is not scheduling Airplane Mode.
+- If the target never appears in the passages (by name or by an unmistakable
+  description), return an empty list.
+- When unsure, leave the passage out: a wrong "relevant" leads to a wrong
+  answer, while a wrong "not relevant" only leads to an honest "not in the
+  guide".
 """
 
 GRADE_USER = """\
@@ -91,6 +97,10 @@ Rules:
   brackets, e.g. "Swipe up to open Control Center [1]."
 - If the passages answer only part of the question, answer that part and state
   clearly which part the guide does not cover.
+- If the passages describe a different feature than the one asked about, do
+  not present it as the answer. Say the guide does not cover the feature
+  asked about; you may then mention what the guide covers instead, clearly
+  labelled as a different feature.
 - Follow the guide's wording for steps, buttons and setting paths. Use a
   numbered list for step-by-step instructions.
 - Be concise. Do not mention "passages"; refer to "the guide" instead.

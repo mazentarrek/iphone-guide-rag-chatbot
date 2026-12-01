@@ -53,11 +53,23 @@ class RerankScores(BaseModel):
 
 
 class RelevanceGrades(BaseModel):
-    """Which retrieved passages actually help answer the question."""
+    """Which retrieved passages actually help answer the question.
 
+    `target` comes first on purpose: the model writes fields in order, so it
+    must name the exact feature asked about before choosing passages, which
+    makes it much less likely to accept a similar feature (Touch ID for Face ID).
+    """
+
+    target: str = Field(
+        description=(
+            "The specific feature, setting or action the question asks about, "
+            "named exactly as in the question (e.g. 'Face ID', 'scheduling Do "
+            "Not Disturb')."
+        )
+    )
     relevant_ids: list[int] = Field(
         description=(
-            "Numbers of the passages that contain information answering the "
-            "question. Empty list if none of them do."
+            "Numbers of the passages that explicitly cover the target. Empty "
+            "list if no passage mentions the target itself."
         )
     )
