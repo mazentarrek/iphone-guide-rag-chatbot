@@ -14,6 +14,8 @@ Strategy (see README for the reasoning and the numbers behind it):
    neighbours.
 4. Every chunk's text starts with its heading path ("Chapter > Section"), so
    short bullets and later pieces of a split section keep their context.
+   When a chunk spans several subsections, each one's title is written
+   before its paragraphs.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 PARAGRAPH_SEPARATOR = "\n\n"
 HEADER_SEPARATOR = " > "
+SUBSECTION_TITLE_PREFIX = "### "  # a Markdown heading in the passage panel
 
 
 @dataclass(frozen=True)
@@ -35,6 +38,25 @@ class ChunkingConfig:
     max_chars: int = 1500  # keeps 81% of sections whole; longest paragraph is 811
     min_chars: int = 30  # drops leftover fragments such as a lone "Appendix"
     overlap_paragraphs: int = 1  # repeated only when a section is split
+
+
+@dataclass
+class _Group:
+    """The paragraphs of one future chunk.
+
+    The first `overlap` paragraphs repeat the end of the previous chunk. They
+    are part of the chunk's text but not of its label: they usually come from
+    the previous subsection, and counting them would hide the subsection the
+    rest of the chunk is about.
+    """
+
+    paragraphs: list[Document]
+    overlap: int = 0
+
+    @property
+    def own_paragraphs(self) -> list[Document]:
+        """The paragraphs that are new in this chunk (not repeated)."""
+        return self.paragraphs[self.overlap :] or self.paragraphs
 
 
 def _section_key(paragraph: Document) -> tuple[str, str]:
@@ -64,27 +86,32 @@ def _split_oversized(paragraph: Document, max_chars: int) -> list[Document]:
     ]
 
 
-def _pack_section(
-    paragraphs: list[Document], config: ChunkingConfig
-) -> list[list[Document]]:
+def _pack_section(paragraphs: list[Document], config: ChunkingConfig) -> list[_Group]:
     """Split one section's paragraphs into groups that fit within `max_chars`.
 
     Whole subsections are added to a group when they fit; a subsection that is
     too big on its own is packed paragraph by paragraph.
     """
     if _body_length(paragraphs) <= config.max_chars:
-        return [paragraphs]
+        return [_Group(paragraphs)]
 
-    groups: list[list[Document]] = []
+    groups: list[_Group] = []
     current: list[Document] = []
+    overlap = 0  # how many paragraphs at the start of `current` are repeated
 
     def start_new_group() -> None:
-        nonlocal current
-        groups.append(current)
-        overlap = (
+        nonlocal current, overlap
+        groups.append(_Group(current, overlap))
+        repeated = (
             current[-config.overlap_paragraphs :] if config.overlap_paragraphs else []
         )
-        current = list(overlap)
+        current = list(repeated)
+        overlap = len(repeated)
+
+    def drop_overlap() -> None:
+        nonlocal current, overlap
+        current = []
+        overlap = 0
 
     for _, run in groupby(paragraphs, key=_subsection_key):
         subsection = list(run)
@@ -93,7 +120,7 @@ def _pack_section(
         if current and _body_length(current + subsection) > config.max_chars:
             start_new_group()
             if _body_length(current + subsection) > config.max_chars:
-                current = []  # overlap would not leave room: drop it
+                drop_overlap()  # overlap would not leave room
 
         if _body_length(current + subsection) <= config.max_chars:
             current.extend(subsection)
@@ -110,11 +137,11 @@ def _pack_section(
                 if current and _body_length(current + [piece]) > config.max_chars:
                     start_new_group()
                     if _body_length(current + [piece]) > config.max_chars:
-                        current = []
+                        drop_overlap()
                 current.append(piece)
 
     if current:
-        groups.append(current)
+        groups.append(_Group(current, overlap))
     return groups
 
 
@@ -131,12 +158,38 @@ def _heading_path(paragraphs: list[Document]) -> str:
     return HEADER_SEPARATOR.join(parts)
 
 
-def _make_chunk(paragraphs: list[Document], chunk_index: int) -> Document:
-    """Merge paragraphs into one chunk Document with combined metadata."""
-    heading_path = _heading_path(paragraphs)
-    body = PARAGRAPH_SEPARATOR.join(p.page_content for p in paragraphs)
+def _body_text(paragraphs: list[Document]) -> str:
+    """Join paragraphs, adding a subsection title where a subsection starts.
+
+    The loader keeps headings in metadata, not in the text. When a chunk sits
+    in a single subsection, its heading path already names it. When a chunk
+    spans several (e.g. a section intro followed by "Sleep/Wake button", or an
+    overlap paragraph followed by "Home button"), the heading path can't name
+    them all, so each subsection's title is written as a line before its
+    paragraphs. Without this, those titles would appear nowhere in the index.
+    """
+    runs = [(title, list(run)) for title, run in groupby(paragraphs, _subsection_key)]
+    show_titles = len(runs) > 1
+    parts: list[str] = []
+    for title, run in runs:
+        if show_titles and title:
+            parts.append(f"{SUBSECTION_TITLE_PREFIX}{title}")
+        parts.extend(p.page_content for p in run)
+    return PARAGRAPH_SEPARATOR.join(parts)
+
+
+def _make_chunk(group: _Group, chunk_index: int) -> Document:
+    """Merge a group's paragraphs into one chunk Document with combined metadata.
+
+    The text and pages include the overlap paragraph (it is shown and cited
+    with the chunk); the heading path and subsection describe only the
+    paragraphs that are new in this chunk.
+    """
+    paragraphs = group.paragraphs
+    heading_path = _heading_path(group.own_paragraphs)
+    body = _body_text(paragraphs)
     pages = sorted({p.metadata["page"] for p in paragraphs})
-    subsections = {_subsection_key(p) for p in paragraphs}
+    subsections = {_subsection_key(p) for p in group.own_paragraphs}
     first = paragraphs[0].metadata
 
     return Document(
@@ -179,7 +232,7 @@ def chunk_documents(
     # a section is a contiguous run of the document.
     for _, section_run in groupby(paragraphs, key=_section_key):
         for group in _pack_section(list(section_run), config):
-            if _body_length(group) < config.min_chars:
+            if _body_length(group.paragraphs) < config.min_chars:
                 continue
             chunks.append(_make_chunk(group, chunk_index=len(chunks)))
 

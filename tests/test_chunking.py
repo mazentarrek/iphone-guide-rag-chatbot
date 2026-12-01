@@ -55,6 +55,50 @@ def test_long_section_is_split_with_one_paragraph_overlap():
         )
 
 
+def test_split_chunk_is_labelled_with_its_own_subsection_not_the_overlap():
+    # Like "Buttons": each subsection fills a chunk, so every later chunk
+    # starts with an overlap paragraph from the previous subsection.
+    config = ChunkingConfig(max_chars=130, min_chars=1, overlap_paragraphs=1)
+    paragraphs = [
+        para("Sleep intro " + "x" * 60, 10, "Buttons", "Sleep/Wake button"),
+        para("Sleep end " + "x" * 20, 10, "Buttons", "Sleep/Wake button"),
+        para("Home text " + "x" * 50, 10, "Buttons", "Home button"),
+    ]
+    first, second = chunk_documents(paragraphs, config)
+
+    assert second.metadata["subsection"] == "Home button"
+    assert second.metadata["heading_path"] == "Basics > Buttons > Home button"
+    # The overlap paragraph keeps its own subsection title in the text.
+    assert second.page_content.split("\n\n")[:4] == [
+        "Basics > Buttons > Home button",
+        "### Sleep/Wake button",
+        paragraphs[1].page_content,
+        "### Home button",
+    ]
+    # A chunk inside one subsection is named by its heading path: no titles.
+    assert first.metadata["heading_path"] == "Basics > Buttons > Sleep/Wake button"
+    assert "###" not in first.page_content
+
+
+def test_subsection_titles_are_kept_when_a_chunk_spans_several():
+    chunks = chunk_documents(
+        [
+            para("Most buttons are virtual.", 10, "Buttons"),  # section intro
+            para("Press it to lock iPhone.", 10, "Buttons", "Sleep/Wake button"),
+            para("It takes you home.", 10, "Buttons", "Home button"),
+        ],
+        NO_MIN,
+    )
+    assert len(chunks) == 1
+    assert chunks[0].metadata["heading_path"] == "Basics > Buttons"
+    assert chunks[0].page_content == (
+        "Basics > Buttons\n\n"
+        "Most buttons are virtual.\n\n"
+        "### Sleep/Wake button\n\nPress it to lock iPhone.\n\n"
+        "### Home button\n\nIt takes you home."
+    )
+
+
 def test_paragraph_longer_than_limit_is_split_not_dropped():
     config = ChunkingConfig(max_chars=50, min_chars=1, overlap_paragraphs=0)
     chunks = chunk_documents([para("word " * 40, 3, "Huge")], config)
