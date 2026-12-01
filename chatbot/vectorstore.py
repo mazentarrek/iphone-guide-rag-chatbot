@@ -40,10 +40,13 @@ def get_vector_store(
     """Open the existing collection for querying.
 
     With `hybrid_search` on, every search runs the vector search and the BM25
-    keyword search in one Qdrant query and merges the two rankings with
-    Reciprocal Rank Fusion (RRF): a chunk's score is the sum of 1 / (60 +
-    its rank) in each list, so chunks ranked well by both come first, and a
-    chunk found by only one search can still make the list.
+    keyword search in one Qdrant query (12 results each) and merges the two
+    rankings with Reciprocal Rank Fusion (RRF). Qdrant scores a chunk as the
+    sum of 1 / (1 + rank) over the lists it appears in: #1 in either list
+    scores 0.5, #3 in both scores 0.5. Raw scores aren't comparable (cosine
+    is 0-1, BM25 has no upper bound), so only ranks are used. Qdrant's small
+    constant (1, not the textbook 60) trusts each search's top results; it
+    measured best on the retrieval evaluation (README, Hybrid search).
 
     Raises:
         CollectionNotFoundError: If no collection exists for the configured

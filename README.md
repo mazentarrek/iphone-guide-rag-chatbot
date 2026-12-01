@@ -149,10 +149,39 @@ Each search runs two searches in **one Qdrant query** and merges them:
   carry too little meaning for an embedding, but their words appear verbatim
   in the right chunk.
 
-The two rankings are merged with **Reciprocal Rank Fusion** (RRF): a chunk
-scores 1 / (60 + rank) in each list and the scores are added, so chunks
-ranked well by both come first, and a chunk found by only one search can
-still make the 12 candidates.
+**Fusion.** Each search returns its top 12; the two lists are merged with
+**Reciprocal Rank Fusion** (RRF), and the best 12 of the merged list become
+the candidates. RRF uses ranks, not scores, because the scores aren't
+comparable: cosine similarity is between 0 and 1, a BM25 score has no upper
+bound. Qdrant scores each chunk as the sum of **1 / (1 + rank)** over the
+lists it appears in. Real example, "Shake to undo":
+
+| Chunk | Vector rank | BM25 rank | Fused score | Fused rank |
+|---|---|---|---|---|
+| Accessibility > AssistiveTouch (p. 146) | 1 | – | 1/2 = 0.50 | 1 |
+| Mail > Work with multiple messages (p. 53) | – | 1 | 1/2 = 0.50 | 2 |
+| Accessibility > Switch Control (p. 143) | 3 | 5 | 1/4 + 1/6 = 0.42 | 3 |
+| **Basics > Type text (p. 26), the answer** | – (not in top 12) | 4 | 1/5 = 0.20 | 7 |
+
+The answer was invisible to vector search; BM25 brings it into the
+candidates, and the reranker, which reads each passage, then puts it first.
+
+Qdrant's constant is 1, where the original RRF paper uses 60. A small
+constant trusts each search's *top* results (being #1 in one list beats
+being #3 in both); a large one rewards chunks that appear in *both* lists.
+Both were measured on the evaluation set, together with Qdrant's other
+fusion method (DBSF, which normalises the scores instead of using ranks):
+
+| Fusion | Short queries in top 5 | All questions in top 5 | MRR |
+|---|---|---|---|
+| **RRF, constant 1 (used)** | **89%** | **97%** | **0.78** |
+| DBSF | 78% | 94% | 0.78 |
+| RRF, constant 60 | 78% | 94% | 0.70 |
+
+Here one of the two searches is usually clearly right (vector search for
+paraphrases, BM25 for short queries in the guide's wording), so trusting each
+list's top results works best; with 60, chunks that match both searches only
+weakly (generic VoiceOver passages) crowd the top.
 
 **BM25 without a model download** (`chatbot/sparse.py`): chunks and queries
 are tokenized the same way (lower case, no stopwords such as "how do I",
