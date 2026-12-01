@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from langchain_core.embeddings import Embeddings
-from langchain_qdrant import QdrantVectorStore
+from langchain_qdrant import QdrantVectorStore, RetrievalMode
 from qdrant_client import QdrantClient
 
 from chatbot.config import Settings, get_settings
 from chatbot.models import get_embeddings
+from chatbot.sparse import SPARSE_VECTOR_NAME, BM25SparseEmbeddings
 
 
 class CollectionNotFoundError(RuntimeError):
@@ -25,6 +26,12 @@ def get_qdrant_client(settings: Settings | None = None) -> QdrantClient:
     )
 
 
+def _has_keyword_vectors(client: QdrantClient, collection: str) -> bool:
+    """Whether the collection was ingested with BM25 vectors for hybrid search."""
+    sparse = client.get_collection(collection).config.params.sparse_vectors or {}
+    return SPARSE_VECTOR_NAME in sparse
+
+
 def get_vector_store(
     settings: Settings | None = None,
     client: QdrantClient | None = None,
@@ -32,9 +39,16 @@ def get_vector_store(
 ) -> QdrantVectorStore:
     """Open the existing collection for querying.
 
+    With `hybrid_search` on, every search runs the vector search and the BM25
+    keyword search in one Qdrant query and merges the two rankings with
+    Reciprocal Rank Fusion (RRF): a chunk's score is the sum of 1 / (60 +
+    its rank) in each list, so chunks ranked well by both come first, and a
+    chunk found by only one search can still make the list.
+
     Raises:
         CollectionNotFoundError: If no collection exists for the configured
-            embedding model, i.e. ingestion has not been run for it.
+            embedding model, or hybrid search is on but the collection has no
+            BM25 vectors: in both cases ingestion has to be run first.
     """
     settings = settings or get_settings()
     client = client or get_qdrant_client(settings)
@@ -48,6 +62,21 @@ def get_vector_store(
             "script (python -m scripts.ingest) for this model first."
         )
 
+    if not settings.hybrid_search:
+        return QdrantVectorStore(
+            client=client, collection_name=collection, embedding=embeddings
+        )
+    if not _has_keyword_vectors(client, collection):
+        raise CollectionNotFoundError(
+            f"Qdrant collection '{collection}' has no '{SPARSE_VECTOR_NAME}' "
+            "keyword vectors, which hybrid search needs. Re-run the ingestion "
+            "script (python -m scripts.ingest), or set HYBRID_SEARCH=false."
+        )
     return QdrantVectorStore(
-        client=client, collection_name=collection, embedding=embeddings
+        client=client,
+        collection_name=collection,
+        embedding=embeddings,
+        sparse_embedding=BM25SparseEmbeddings(),
+        sparse_vector_name=SPARSE_VECTOR_NAME,
+        retrieval_mode=RetrievalMode.HYBRID,
     )

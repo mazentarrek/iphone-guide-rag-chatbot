@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # reads the question together with every candidate and keeps the best few,
     # so grading and generation only ever see `rerank_top_n` chunks.
     retrieval_k: int = 12
+    # Hybrid search: each query runs a vector search (meaning) and a BM25
+    # keyword search (exact words) in one Qdrant call, and the two rankings
+    # are merged. False: vector search only (the index works for both).
+    hybrid_search: bool = True
     rerank_top_n: int = 5
     reranker_enabled: bool = True  # False: keep the vector search order
     # A rerank call normally takes 1-2 s. If the API is slow, give up and keep
