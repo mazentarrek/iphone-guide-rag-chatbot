@@ -118,3 +118,15 @@ def test_chunk_indexes_are_sequential():
         [para("A text here.", 1, s) for s in ("One", "Two", "Three")], NO_MIN
     )
     assert [c.metadata["chunk_index"] for c in chunks] == [0, 1, 2]
+
+
+def test_bold_markers_do_not_count_toward_the_size_cap():
+    # Text without markers: 56 + 2 (separator) + 56 = 114, which fits in 118.
+    # Counting the 8 marker characters it would be 122, and the section would
+    # be split in two.
+    config = ChunkingConfig(max_chars=118, min_chars=1)
+    paragraphs = [
+        para("**Step one.** " + "x" * 46, 1, "Steps"),
+        para("**Step two.** " + "x" * 46, 1, "Steps"),
+    ]
+    assert len(chunk_documents(paragraphs, config)) == 1

@@ -26,6 +26,8 @@ from itertools import groupby
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from chatbot.ingestion.loader import BOLD
+
 PARAGRAPH_SEPARATOR = "\n\n"
 HEADER_SEPARATOR = " > "
 SUBSECTION_TITLE_PREFIX = "### "  # a Markdown heading in the passage panel
@@ -35,7 +37,7 @@ SUBSECTION_TITLE_PREFIX = "### "  # a Markdown heading in the passage panel
 class ChunkingConfig:
     """Chunk size rules, chosen from the guide's measured section lengths."""
 
-    max_chars: int = 1500  # keeps 81% of sections whole; longest paragraph is 811
+    max_chars: int = 1500  # keeps 80% of sections whole; longest paragraph is 811
     min_chars: int = 30  # drops leftover fragments such as a lone "Appendix"
     overlap_paragraphs: int = 1  # repeated only when a section is split
 
@@ -67,11 +69,20 @@ def _subsection_key(paragraph: Document) -> str:
     return paragraph.metadata["subsection"]
 
 
+def _text_length(paragraph: Document) -> int:
+    """Length of the guide's text, not counting Markdown bold markers.
+
+    The size cap was chosen from the guide's text lengths, so formatting
+    added by the loader must not push a section over it.
+    """
+    return len(paragraph.page_content.replace(BOLD, ""))
+
+
 def _body_length(paragraphs: list[Document]) -> int:
     """Length of the paragraphs once joined, as they will appear in a chunk."""
     if not paragraphs:
         return 0
-    text_length = sum(len(p.page_content) for p in paragraphs)
+    text_length = sum(_text_length(p) for p in paragraphs)
     return text_length + len(PARAGRAPH_SEPARATOR) * (len(paragraphs) - 1)
 
 
