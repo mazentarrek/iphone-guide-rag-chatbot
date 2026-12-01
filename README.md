@@ -39,6 +39,10 @@ Open **http://localhost:8000** (the app listens on **port 8000**).
 | `EMBEDDING_MODEL` | no | Defaults to `openai:text-embedding-3-small` |
 | `CHAT_MODEL` | no | Defaults to `openai:gpt-6-luna` |
 | `CHAT_REASONING_EFFORT` | no | Defaults to `low` |
+| `RERANKER_ENABLED` | no | Defaults to `true`; `false` keeps the vector search order |
+| `LANGSMITH_TRACING` | no | `true` to send a trace of every turn to LangSmith (default `false`) |
+| `LANGSMITH_API_KEY` | no | LangSmith API key; required only when tracing is on |
+| `LANGSMITH_PROJECT` | no | LangSmith project name (default `iphone-guide-rag-chatbot`) |
  
 Secrets are injected at runtime with `--env-file`; they are never copied into
 the image (`.env` is excluded by `.dockerignore`) or committed (`.gitignore`).
@@ -58,26 +62,32 @@ the image (`.env` is excluded by `.dockerignore`) or committed (`.gitignore`).
  
 | Path | Responsibility |
 |---|---|
-| `app.py` | Chainlit entry point: sessions, streaming, error messages. No RAG logic. |
+| `app.py` | Chainlit entry point: sessions, streaming, PDF button, error messages. No RAG logic. |
 | `chatbot/config.py` | Typed settings from environment variables (pydantic-settings). |
 | `chatbot/models.py` | The only place models are built (embeddings + chat). |
 | `chatbot/vectorstore.py` | Qdrant connection, shared by ingestion and the app. |
+| `chatbot/tracing.py` | Optional LangSmith tracing setup and per-turn run config. |
+| `chatbot/export.py` | Renders a cited answer as a PDF. |
 | `chatbot/ingestion/` | `loader.py` → `chunking.py` → `indexing.py`. |
-| `chatbot/pipeline/` | LangGraph state, nodes, prompts, graph, citation rendering. |
+| `chatbot/pipeline/` | LangGraph state, nodes, prompts, graph, reranker, streaming, citation rendering. |
 | `scripts/ingest.py` | Runs the ingestion pipeline. |
+| `scripts/evaluate.py` | Repeated real-model evaluation (behaviour + latency). |
+| `tests/` | Offline unit tests (scripted fake LLM, in-memory vector store). |
  
 ### The LangGraph pipeline
  
 ```
-check_input ─(invalid)─▶ reject_input ─▶ END
+check_input ─(invalid)─▶ reject_input ─▶ [memory]
     │
-    └─▶ analyze_query ─(small talk)─▶ respond_small_talk ─▶ END
+    └─▶ analyze_query ─(small talk)─▶ respond_small_talk ─▶ [memory]
             │
-            └─▶ retrieve ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ END
-                   ▲              │
-                   │              ├─(none relevant, retry left)─▶ rewrite_query ─┐
-                   └──────────────┼───────────────────────────────────────────────┘
-                                  └─(none relevant, no retry left)─▶ refuse ─▶ END
+            └─▶ retrieve ─▶ rerank ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ [memory]
+                   ▲                        │
+                   │                        ├─(none relevant, retry left)─▶ rewrite_query ─┐
+                   └────────────────────────┼───────────────────────────────────────────────┘
+                                            └─(none relevant, no retry left)─▶ refuse ─▶ [memory]
+
+[memory] = summarize_memory ─▶ END   (every reply path ends there)
 ```
  
 | Node | LLM? | What it does |
@@ -85,12 +95,14 @@ check_input ─(invalid)─▶ reject_input ─▶ END
 | `check_input` | no | Rejects empty messages and messages over 1,000 characters before any API call. |
 | `analyze_query` | yes | Classifies intent (question / small talk) and rewrites the message into a **standalone question** using the conversation history ("Can I schedule it?" → "Can I schedule Airplane Mode…?"). |
 | `respond_small_talk` | yes | Replies to greetings and thanks without retrieval, and without stating any facts. |
-| `retrieve` | no | Vector search in Qdrant with the standalone question (top 6 chunks). |
-| `grade_documents` | yes | Keeps only chunks that explicitly cover the asked-about feature. |
-| `rewrite_query` | yes | If nothing is relevant, rephrases the question and searches once more. |
+| `retrieve` | no | Vector search in Qdrant with the search query (12 candidate chunks). |
+| `rerank` | yes | Scores all 12 candidates 0–10 in one call and keeps the best 5 (see [Reranking](#reranking)). |
+| `grade_documents` | yes | Names the exact feature asked about (`target`), then keeps only chunks that explicitly cover it. |
+| `rewrite_query` | yes | If nothing is relevant, rephrases the **search query only** and searches once more. The question being answered never changes, so a rewrite can't turn "Face ID" into "Touch ID". |
 | `refuse` | no | Fixed "not in the guide" message: no LLM, so nothing can be invented. |
 | `generate` | yes | Answers **only** from the relevant chunks, citing them as `[n]`. Streamed to the UI. |
 | `format_citations` | no | Builds the sources list from chunk **metadata**, keeping only `[n]` markers that point at a real chunk. |
+| `summarize_memory` | sometimes | Keeps the conversation bounded: past 10 stored messages, folds older ones into a rolling summary (see [Bounded memory](#bounded-memory)). |
  
 **Why a graph and not a chain:** the flow has real decisions: small talk vs.
 question, relevant vs. not relevant, retry vs. refuse. Each decision is a node
@@ -109,9 +121,89 @@ page number is therefore impossible.
  
 **Multi-turn memory:** a LangGraph checkpointer stores each conversation's
 messages under its Chainlit session id. Each browser tab is a separate
-conversation. Only the last 6 messages are sent to the model, which keeps
-prompts bounded. Per-turn data (chunks, sources, retry count) is reset at the
-start of every turn so nothing leaks between questions.
+conversation. Per-turn data (chunks, sources, retry count) is reset at the
+start of every turn so nothing leaks between questions; the history itself is
+kept bounded by a rolling summary (see [Bounded memory](#bounded-memory)).
+
+**Streaming:** the answer is streamed token by token. The reply and its
+sources are sent the moment a reply node finishes, *before* the memory step
+runs, so summarizing never delays what the user sees
+(`chatbot/pipeline/streaming.py`).
+
+---
+
+## Bonus features
+
+### Reranking
+
+Vector search compares the question and each chunk as two separate vectors:
+fast enough to search everything, but it measures topic similarity, not
+whether a chunk answers the question. So `retrieve` fetches a wide pool of
+**12 candidates** and `rerank` reorders them, keeping the **best 5** for
+grading and generation.
+
+The reranker is the chat model used as a **listwise reranker** (the RankGPT
+approach): one structured-output call reads the question with all 12 passages
+and scores each 0–10. Its output is validated, not trusted: unknown ids are
+ignored, scores are clamped to 0–10, unscored passages count as 0, and ties
+keep the vector order. Each kept chunk carries its `rerank_score` in metadata
+(visible in logs and traces).
+
+- **Why an LLM instead of a cross-encoder or Cohere Rerank:** no model
+  download (a cross-encoder would add weights and start-up time to the image)
+  and no second API key for the evaluator. The cost is one extra LLM call of
+  about 1–2 s.
+- **Fail-safe:** reranking only improves the order, so if it fails or takes
+  longer than 5 s, the vector order is kept and the turn continues.
+- **Swappable:** the node depends on a small `Reranker` protocol
+  (`arerank(query, documents, top_n)`), so Cohere or a cross-encoder could be
+  plugged in, and tests inject fakes.
+
+Measured on "How do I turn on Airplane Mode?": the Airplane Mode chunk (p. 40)
+scored 10, every other candidate 0–2.
+
+### Small talk
+
+`analyze_query` classifies each message as a question or small talk
+(greetings, thanks, "that was helpful", "what can you do?"). Small talk skips
+retrieval entirely and gets a short reply that is not allowed to state facts.
+A message that mixes both ("thanks! and how do I turn on Wi-Fi?") is treated
+as a question, so it still gets a cited answer.
+
+### LangSmith tracing (optional)
+
+Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` in `.env`. Every chat
+turn then appears in LangSmith as one run named `chat_turn`, with a child run
+per graph node (inputs, outputs, tokens, latency), and runs are grouped into
+threads by `session_id`. LangChain traces automatically from environment
+variables; `chatbot/tracing.py` copies them from the settings (pydantic-settings
+reads `.env` but does not export it). Without a key, tracing is explicitly
+switched off.
+
+### Bounded memory
+
+When a conversation has more than **10 stored messages**, `summarize_memory`
+folds all but the **last 4** into a rolling summary (one LLM call) and deletes
+them from the state with `RemoveMessage`. `analyze_query` reads the summary
+plus the recent messages, so a reference like "the first feature I asked
+about" still resolves after many turns.
+
+- The summary records **what was asked**, not the answers: it is only used to
+  understand references and is never given to `generate`, so it can't become
+  a source of answers.
+- Tested with a **16-question session** against the real models: the history
+  never exceeded 10 messages (folds after turns 6, 10 and 14), and turns 15–16
+  ("the very first feature I asked about…", "the fingerprint feature I set up
+  earlier…") were resolved from the summary to Airplane Mode and Touch ID and
+  answered with citations.
+
+### PDF download
+
+Every answer that has sources gets a **Download as PDF** button. The PDF
+(ReportLab) contains the question, how the assistant interpreted it (for
+follow-ups like "Can I schedule it?"), the answer with its lists and bold
+text, and the cited pages and sections. Small talk and refusals get no button,
+since there is nothing from the guide to export.
  
 ---
  
@@ -194,7 +286,7 @@ is read from the model rather than hardcoded.
 | Role | Model | Why |
 |---|---|---|
 | Embeddings | `text-embedding-3-small` (OpenAI, 1,536 dimensions) | Strong enough for 320 chunks of plain English; fast and cheap; hosted, so no model weights in the image; same API key as the chat model. |
-| Chat | `gpt-6-luna` (OpenAI), reasoning effort `low` | OpenAI's efficient tier for high-volume, focused tasks; four short LLM calls run per question, so latency and cost matter more than deep reasoning. Supports structured output, used by the analysis and grading steps. |
+| Chat | `gpt-6-luna` (OpenAI), reasoning effort `low` | OpenAI's efficient tier for high-volume, focused tasks; four short LLM calls run per question, so latency and cost matter more than deep reasoning. Supports structured output, used by the analysis, reranking and grading steps. |
  
 **Consistency:** ingestion and the app both build the embedding model through
 the same function, and the Qdrant collection name includes the model name
@@ -214,9 +306,56 @@ runs.
  
 ## Performance
  
-Measured locally: about **6–8 seconds** for a normal question (first tokens
-appear sooner, since the answer is streamed) and about **8–9 seconds** for the
-worst case (nothing relevant → rewrite → second search → refusal).
+Measured locally with `scripts/evaluate.py` (11 cases × 3 runs, real models):
+
+| Path | Typical | Slowest seen |
+|---|---|---|
+| Small talk | ~1.5–2 s | 1.8 s |
+| Answered question (first tokens appear earlier, since the answer is streamed) | ~4.5–7 s | 6.9 s |
+| Not in the guide (rewrite → second search → refusal) | ~8–9 s | 11.9 s |
+
+All turns stayed under the 15-second budget (median 5.5 s). A question makes
+four LLM calls (analysis, reranking, grading, answer), plus a summary call
+every fourth turn, which runs after the reply has been sent.
+
+---
+
+## Testing
+
+### Unit tests (offline)
+
+```bash
+uv run pytest
+```
+
+56 tests, no API keys or network needed: the LLM is a scripted fake that
+returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
+vector store. They cover:
+
+| File | What it checks |
+|---|---|
+| `test_loader.py`, `test_chunking.py` | Section detection, page numbers, chunk boundaries and metadata (against the real PDF) |
+| `test_citations.py` | Sources come from metadata; invented `[n]` markers are dropped |
+| `test_graph.py` | Every route: small talk, answer, retry then refuse, invalid input, per-turn reset; grading still judges the user's question after a query rewrite |
+| `test_reranker.py` | Score ordering, ties, invalid model output, fallback on error and on timeout, reranking again on retry |
+| `test_memory.py` | Summary folding, history bounded over 16 turns, summary reaches query analysis, failed summary keeps history |
+| `test_streaming.py` | Tokens then exactly one reply; the reply arrives before the memory step |
+| `test_tracing.py` | Tracing off by default, on with a key, off without one; run name and session metadata |
+| `test_export.py` | PDF content and order, lists and bold, characters the PDF font can't draw |
+| `test_models.py` | The warning filter matches only the intended warning |
+
+### Real-model evaluation
+
+```bash
+uv run python -m scripts.evaluate --runs 3
+```
+
+Unit tests prove the logic; LLM decisions can still vary between runs. This
+script runs 11 conversations several times each against the real models and
+checks the behaviour of the last reply (answered with an expected page,
+refused, or small talk) and that every turn stays under 15 s. Latest result:
+**33/33 runs passed**, including "How do I use Face ID?" refused 3/3 and
+"How do I set up Touch ID?" answered from pp. 37–38 3/3.
  
 ---
  
@@ -233,12 +372,20 @@ worst case (nothing relevant → rewrite → second search → refusal).
 - **The guide covers iOS 7.1 only.** Features from later iPhones (Face ID,
   USB-C, …) are correctly reported as not covered.
 - **Conversation memory is in-process:** it resets when the container restarts.
+  The rolling summary keeps the conversation state bounded, but the in-memory
+  checkpointer also keeps each session's older checkpoints; a production
+  deployment would use a persistent checkpointer with pruning.
+- **The summary is not hard-capped:** it grows by roughly 8 words per topic
+  discussed (about 95 words after 10 topics).
+- **LLM decisions can vary between runs** (intent, reranking, grading), which
+  is why the critical cases are checked repeatedly with `scripts/evaluate.py`.
 - **Qdrant client pin:** `langchain-qdrant` requires `qdrant-client<1.16`, while
   Qdrant Cloud runs a newer server. The client's version check is disabled after
   verifying that every operation used (create, upsert, search, count) works.
 - **Free-tier index:** Qdrant Cloud suspends free clusters after a period of
   inactivity. If the app reports that the index is unavailable, the cluster
   needs reactivating in the Qdrant console.
+
 ---
  
 ## Development
@@ -247,6 +394,8 @@ worst case (nothing relevant → rewrite → second search → refusal).
 uv sync                                   # install dependencies (pinned in uv.lock)
 uv run chainlit run app.py -w             # run locally with auto-reload
 uv run python -m scripts.ingest           # rebuild the index
+uv run pytest                             # offline unit tests
+uv run python -m scripts.evaluate         # real-model evaluation (uses the API)
 uv run ruff check . && uv run ruff format .
 ```
  
