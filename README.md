@@ -439,7 +439,7 @@ every fourth turn, which runs after the reply has been sent.
 uv run pytest
 ```
 
-67 tests, no API keys or network needed: the LLM is a scripted fake that
+69 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
@@ -454,6 +454,7 @@ vector store. They cover:
 | `test_tracing.py` | Tracing off by default, on with a key, off without one; run name and session metadata |
 | `test_export.py` | PDF content and order, lists and bold, characters the PDF font can't draw |
 | `test_models.py` | The warning filter matches only the intended warning |
+| `test_evaluate_retrieval.py` | The retrieval metrics: ranks, hit rates and MRR |
 
 ### Real-model evaluation
 
@@ -467,6 +468,34 @@ checks the behaviour of the last reply (answered with an expected page,
 refused, or small talk) and that every turn stays under 15 s. Latest result:
 **33/33 runs passed**, including "How do I use Face ID?" refused 3/3 and
 "How do I set up Touch ID?" answered from pp. 37–38 3/3.
+
+### Retrieval evaluation
+
+```bash
+uv run python -m scripts.evaluate_retrieval              # vector search + reranking
+uv run python -m scripts.evaluate_retrieval --no-rerank  # vector search only, no LLM
+```
+
+Isolates retrieval, so search changes can be compared with numbers. 31
+questions, each labelled with the page where the guide answers it (checked in
+the PDF), run through the app's own `retrieve` and `rerank` nodes. It reports
+where the first chunk from that page ranks: **hit@12** (among the candidates),
+**hit@5** (among the chunks passed on, before and after reranking) and **MRR**
+(1.0 = always first). Questions come in three kinds, because keyword and
+vector search fail differently:
+
+| Kind | Example | hit@12 | hit@5 vector | hit@5 reranked | MRR |
+|---|---|---|---|---|---|
+| Exact term (12) | "How do I set up Personal Hotspot?" | 100% | 100% | 100% | 1.00 |
+| Paraphrase (10) | "How can I share my iPhone's internet connection with my laptop?" | 100% | 100% | 100% | 1.00 |
+| Short, guide's wording (9) | "Shake to undo", "Set a sleep timer" | 67% | 56% | 67% | 0.16 |
+
+Full questions find their page first every time. Short queries are the weak
+spot: a few words carry little meaning for an embedding, so 3 of the 9
+("Shake to undo", "Set a sleep timer", "Show or hide a group") are not among
+the 12 candidates at all. Reranking rescues the ones that are (e.g. "Search by
+timeframe" moves from #10 to #1), but it can't recover a chunk that was never
+retrieved.
  
 ---
  
