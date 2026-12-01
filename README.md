@@ -156,6 +156,12 @@ keep the vector order. Each kept chunk carries its `rerank_score` in metadata
   about 1–2 s.
 - **Fail-safe:** reranking only improves the order, so if it fails or takes
   longer than 5 s, the vector order is kept and the turn continues.
+- **Function calling, not strict JSON mode:** the scores are a list of
+  `{id, score}` objects, and OpenAI's strict JSON-schema mode took 6.5–8.7 s
+  per call for that nested shape (so every rerank hit the 5 s timeout), versus
+  1.6–2.0 s with function calling and the same prompt. The ids are validated in
+  code anyway, so strict mode added nothing. Query analysis and grading stay on
+  strict mode, where they are fast.
 - **Swappable:** the node depends on a small `Reranker` protocol
   (`arerank(query, documents, top_n)`), so Cohere or a cross-encoder could be
   plugged in, and tests inject fakes.
@@ -412,11 +418,14 @@ Measured locally with `scripts/evaluate.py` (11 cases × 3 runs, real models):
 
 | Path | Typical | Slowest seen |
 |---|---|---|
-| Small talk | ~1.5–2 s | 1.8 s |
-| Answered question (first tokens appear earlier, since the answer is streamed) | ~4.5–7 s | 6.9 s |
-| Not in the guide (rewrite → second search → refusal) | ~8–9 s | 11.9 s |
+| Small talk | ~2–3 s | 3.8 s |
+| Answered question (first tokens appear earlier, since the answer is streamed) | ~6–8 s | 9.1 s |
+| Not in the guide (rewrite → second search → refusal) | ~10–11 s | 12.5 s |
 
-All turns stayed under the 15-second budget (median 5.5 s). A question makes
+All turns stayed under the 15-second budget (median 7.4 s). A refusal is the
+slowest path because it makes six LLM calls in a row (analysis, then reranking
+and grading twice, with a rewrite between), so a single slow API response
+weighs most there. A question makes
 four LLM calls (analysis, reranking, grading, answer), plus a summary call
 every fourth turn, which runs after the reply has been sent.
 
