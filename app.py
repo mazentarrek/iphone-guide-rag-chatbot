@@ -37,9 +37,13 @@ except ValidationError:
 PDF_ACTION = "download_pdf"
 PDF_ERROR_MESSAGE = "Sorry, the PDF could not be created. Please try again."
 
+MISSING_INDEX_MESSAGE = (
+    "The assistant could not start: the document index was not found in Qdrant. "
+    "Please run the ingestion script (see the README) and restart."
+)
 STARTUP_ERROR_MESSAGE = (
-    "The assistant could not start: the document index is unavailable. "
-    "Please check the server logs and configuration."
+    "The assistant could not start: the document index or AI service is "
+    "unavailable. Please check the server logs and configuration (.env)."
 )
 TURN_ERROR_MESSAGE = (
     "Sorry, something went wrong while answering (the AI service or the search "
@@ -56,14 +60,32 @@ def get_graph() -> CompiledStateGraph:
     return build_graph()
 
 
+@cl.on_app_startup
+async def warm_up() -> None:
+    """Build the graph when the server starts, before the first user arrives.
+
+    Connecting to Qdrant and checking the collection takes a moment; doing it
+    here means the first chat doesn't wait for it, and problems show up in the
+    logs right away. It runs in a worker thread because the Qdrant client
+    blocks, which would otherwise freeze the event loop.
+    """
+    try:
+        await asyncio.to_thread(get_graph)
+        logger.info("RAG graph ready")
+    except Exception:
+        # Not fatal here: lru_cache doesn't cache failures, so start_chat
+        # tries again and shows the user a message if it still fails.
+        logger.exception("Warm-up failed")
+
+
 @cl.on_chat_start
 async def start_chat() -> None:
     """Fail early and visibly if the index or credentials are not usable."""
     try:
-        get_graph()
+        await asyncio.to_thread(get_graph)
     except CollectionNotFoundError:
         logger.exception("Vector collection missing")
-        await cl.Message(content=STARTUP_ERROR_MESSAGE).send()
+        await cl.Message(content=MISSING_INDEX_MESSAGE).send()
     except Exception:
         logger.exception("Failed to build the RAG graph")
         await cl.Message(content=STARTUP_ERROR_MESSAGE).send()
