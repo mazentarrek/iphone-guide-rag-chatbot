@@ -7,7 +7,7 @@ by reading the PDF. It runs the app's own `retrieve` and `rerank` nodes and
 reports, per question, where the first chunk from an expected page ranked:
 
     hit@12  an expected page is among the 12 candidates retrieved
-    hit@5   ... among the 5 chunks passed on (vector order, then reranked)
+    hit@5   ... among the 5 chunks passed on (search order, then reranked)
     MRR     mean of 1/rank of the first hit in the 12 (1.0 = always first)
 
 Questions come in three kinds, because keyword and vector search fail in
@@ -16,8 +16,9 @@ Hotspot"), "paraphrase" (no shared keyword, e.g. "share my iPhone's internet
 with my laptop") and "short" (a few words in the guide's own phrasing, e.g.
 "Shake to undo").
 
-    uv run python -m scripts.evaluate_retrieval              # vector + rerank
-    uv run python -m scripts.evaluate_retrieval --no-rerank  # vector only, no LLM
+    uv run python -m scripts.evaluate_retrieval               # search + rerank
+    uv run python -m scripts.evaluate_retrieval --no-rerank   # search only, no LLM
+    uv run python -m scripts.evaluate_retrieval --dense-only  # vector search only
 """
 
 from __future__ import annotations
@@ -117,7 +118,7 @@ def first_hit_rank(documents: list[Document], pages: frozenset[int]) -> int | No
 @dataclass(frozen=True)
 class Result:
     case: Case
-    vector_rank: int | None  # rank among the retrieved candidates
+    search_rank: int | None  # rank among the retrieved candidates
     final_rank: int | None  # rank among the TOP_N passed on (after reranking)
 
 
@@ -125,19 +126,19 @@ def summarize(results: list[Result]) -> dict[str, float]:
     """hit@k, hit@TOP_N and MRR over a list of results (0.0-1.0 each)."""
     count = len(results) or 1
     return {
-        "hit@k": sum(r.vector_rank is not None for r in results) / count,
-        "hit@5 vector": sum(
-            r.vector_rank is not None and r.vector_rank <= TOP_N for r in results
+        "hit@k": sum(r.search_rank is not None for r in results) / count,
+        "hit@5 search": sum(
+            r.search_rank is not None and r.search_rank <= TOP_N for r in results
         )
         / count,
         "hit@5 final": sum(r.final_rank is not None for r in results) / count,
-        "mrr": sum(1 / r.vector_rank for r in results if r.vector_rank) / count,
+        "mrr": sum(1 / r.search_rank for r in results if r.search_rank) / count,
     }
 
 
-async def evaluate(rerank: bool) -> list[Result]:
+async def evaluate(rerank: bool, hybrid: bool) -> list[Result]:
     """Run every case through the app's retrieve and rerank nodes."""
-    settings = get_settings()
+    settings = get_settings().model_copy(update={"hybrid_search": hybrid})
     llm = get_chat_model(settings)
     nodes = PipelineNodes(
         llm=llm,
@@ -163,15 +164,15 @@ async def evaluate(rerank: bool) -> list[Result]:
 def report(results: list[Result], k: int) -> None:
     """Print one line per question, then the metrics per kind and overall."""
     for r in results:
-        vector = f"#{r.vector_rank}" if r.vector_rank else "miss"
+        found = f"#{r.search_rank}" if r.search_rank else "miss"
         final = f"#{r.final_rank}" if r.final_rank else "miss"
-        print(f"{vector:>5} {final:>5}  {r.case.kind:10s} {r.case.question}")
-    print(f"\n{'':12s} hit@{k:<4} hit@5(vector) hit@5(final)  MRR")
+        print(f"{found:>6} {final:>5}  {r.case.kind:10s} {r.case.question}")
+    print(f"\n{'':12s} hit@{k:<4} hit@5(search) hit@5(final)  MRR")
     for kind in ("exact", "paraphrase", "short", "all"):
         subset = [r for r in results if kind in ("all", r.case.kind)]
         m = summarize(subset)
         print(
-            f"{kind:12s} {m['hit@k']:5.0%}  {m['hit@5 vector']:12.0%}"
+            f"{kind:12s} {m['hit@k']:5.0%}  {m['hit@5 search']:12.0%}"
             f"  {m['hit@5 final']:11.0%}  {m['mrr']:.2f}"
         )
 
@@ -181,6 +182,14 @@ if __name__ == "__main__":
     parser.add_argument(
         "--no-rerank", action="store_true", help="skip reranking (no LLM calls)"
     )
+    parser.add_argument(
+        "--dense-only",
+        action="store_true",
+        help="vector search only, even if hybrid search is on in the settings",
+    )
     args = parser.parse_args()
-    print("vector final  (rank of the first chunk from an expected page)\n")
-    report(asyncio.run(evaluate(rerank=not args.no_rerank)), get_settings().retrieval_k)
+    hybrid = get_settings().hybrid_search and not args.dense_only
+    print(f"Search: {'hybrid (vector + BM25)' if hybrid else 'vector only'}")
+    print("search final  (rank of the first chunk from an expected page)\n")
+    results = asyncio.run(evaluate(rerank=not args.no_rerank, hybrid=hybrid))
+    report(results, get_settings().retrieval_k)

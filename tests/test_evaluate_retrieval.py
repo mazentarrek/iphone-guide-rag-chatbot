@@ -20,13 +20,13 @@ def test_first_hit_rank_is_one_based_and_matches_any_expected_page():
 def test_summarize_counts_hits_and_mean_reciprocal_rank():
     case = Case("q", frozenset({1}), "short")
     results = [
-        Result(case, vector_rank=1, final_rank=1),
-        Result(case, vector_rank=4, final_rank=None),  # cut after reranking
-        Result(case, vector_rank=None, final_rank=None),  # not retrieved
-        Result(case, vector_rank=8, final_rank=2),  # rescued by reranking
+        Result(case, search_rank=1, final_rank=1),
+        Result(case, search_rank=4, final_rank=None),  # cut after reranking
+        Result(case, search_rank=None, final_rank=None),  # not retrieved
+        Result(case, search_rank=8, final_rank=2),  # rescued by reranking
     ]
     metrics = summarize(results)
     assert metrics["hit@k"] == 0.75
-    assert metrics["hit@5 vector"] == 0.5
+    assert metrics["hit@5 search"] == 0.5
     assert metrics["hit@5 final"] == 0.5
     assert metrics["mrr"] == (1 + 1 / 4 + 1 / 8) / 4
