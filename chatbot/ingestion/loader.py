@@ -6,6 +6,10 @@ describing where it came from: page, chapter, section and subsection.
 Headings are detected by font size, page furniture (footers, figure labels,
 chapter numbers) is dropped, and the current chapter/section is carried
 across page breaks so that text continuing onto a new page keeps its section.
+
+Small icons drawn inside sentences ("then tap ✈.") are vector drawings, not
+text, so plain extraction loses them ("then tap ."). They are detected by
+position and replaced with an "[icon]" marker ("then tap [icon].").
 """
 
 from __future__ import annotations
@@ -39,6 +43,13 @@ class LoaderConfig:
     footer_min_y: float = 720.0  # spans starting below this line are footers
     figure_label_font_prefix: str = "Helvetica"  # labels drawn on screenshots
     size_tolerance: float = 0.5
+    # Inline icons: drawings this size (pt, both sides) that end where a text
+    # line starts, on the same row. Measured: 233 in the guide, all followed by
+    # text such as ". You can" or ", then", none in screenshots or diagrams.
+    icon_min_size: float = 6.0  # smaller shapes are rules and decoration
+    icon_max_size: float = 20.0  # larger shapes are screenshots and figures
+    icon_max_gap: float = 3.0  # distance between the icon and its text
+    icon_marker: str = "[icon]"
 
 
 class SpanKind(Enum):
@@ -86,6 +97,51 @@ def _classify_span(span: dict, config: LoaderConfig) -> SpanKind:
     if _size_matches(size, config.subsection_heading_size, tol):
         return SpanKind.SUBSECTION
     return SpanKind.BODY
+
+
+def _find_icons(page: pymupdf.Page, config: LoaderConfig) -> list[pymupdf.Rect]:
+    """Rectangles of small drawings on the page that may be inline icons.
+
+    One icon is often several drawings (a background plus the symbol), so
+    overlapping shapes are merged by keeping only the largest.
+    """
+    low, high = config.icon_min_size, config.icon_max_size
+    shapes = [
+        drawing["rect"]
+        for drawing in page.get_drawings()
+        if low <= drawing["rect"].width <= high
+        and low <= drawing["rect"].height <= high
+    ]
+    shapes.sort(key=lambda rect: rect.get_area(), reverse=True)
+    icons: list[pymupdf.Rect] = []
+    for shape in shapes:
+        if not any(icon.intersects(shape) for icon in icons):
+            icons.append(shape)
+    return icons
+
+
+def _starts_after_icon(
+    line: dict, icons: list[pymupdf.Rect], config: LoaderConfig
+) -> bool:
+    """True if an icon is drawn just left of this line, on the same row.
+
+    PyMuPDF ends a text line where an icon is drawn and starts a new one
+    after it, so an icon always sits right before the start of a line.
+    """
+    line_x0, line_y0, _, line_y1 = line["bbox"]
+    for icon in icons:
+        icon_middle = (icon.y0 + icon.y1) / 2
+        on_same_row = line_y0 - 1 <= icon_middle <= line_y1 + 1
+        gap = line_x0 - icon.x1
+        if on_same_row and -1 <= gap <= config.icon_max_gap:
+            return True
+    return False
+
+
+def _with_icon(text: str, config: LoaderConfig) -> str:
+    """Put the icon marker before the text that follows the icon."""
+    separator = " " if text[:1].isalnum() else ""
+    return f"{config.icon_marker}{separator}{text}"
 
 
 def _join_lines(lines: list[str]) -> str:
@@ -174,6 +230,7 @@ def load_pdf(path: str | Path, config: LoaderConfig | None = None) -> list[Docum
             if page_number in config.excluded_pages:
                 continue
 
+            icons = _find_icons(page, config)
             blocks = page.get_text("dict", sort=True)["blocks"]
             for block in blocks:
                 if block["type"] != TEXT_BLOCK_TYPE:
@@ -181,9 +238,14 @@ def load_pdf(path: str | Path, config: LoaderConfig | None = None) -> list[Docum
 
                 paragraph: list[str] = []
                 previous_kind: SpanKind | None = None
+                # Set when an icon precedes a line; used up by the next body
+                # text (the line right after an icon can be blank).
+                icon_pending = False
 
                 for line in block["lines"]:
                     line_text = ""
+                    if _starts_after_icon(line, icons, config):
+                        icon_pending = True
                     for span in line["spans"]:
                         kind = _classify_span(span, config)
                         text = span["text"]
@@ -192,6 +254,9 @@ def load_pdf(path: str | Path, config: LoaderConfig | None = None) -> list[Docum
                             continue
 
                         if kind is SpanKind.BODY:
+                            if icon_pending:
+                                text = _with_icon(text, config)
+                                icon_pending = False
                             line_text += text
                             previous_kind = kind
                             continue

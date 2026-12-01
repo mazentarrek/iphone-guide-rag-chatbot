@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from chatbot.ingestion.loader import load_pdf
@@ -46,3 +48,18 @@ def test_footers_are_removed(paragraphs):
 
 def test_doubled_bullets_are_cleaned(paragraphs):
     assert not any("••" in p.page_content for p in paragraphs)
+
+
+def test_inline_icons_are_marked(paragraphs):
+    """Page 40 draws the Airplane Mode icon inside two sentences."""
+    airplane = next(
+        p for p in paragraphs if p.page_content.startswith("Turn on Airplane Mode")
+    )
+    assert "then tap [icon]. You can also turn Airplane Mode" in airplane.page_content
+    assert "When airplane mode is on, [icon] appears" in airplane.page_content
+
+
+def test_icon_markers_are_not_glued_to_words(paragraphs):
+    text = " ".join(p.page_content for p in paragraphs)
+    assert text.count("[icon]") > 200
+    assert not re.search(r"\w\[icon\]|\[icon\]\w", text)
