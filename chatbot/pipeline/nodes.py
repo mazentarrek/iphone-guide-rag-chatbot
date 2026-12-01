@@ -225,8 +225,13 @@ class PipelineNodes:
 
         ids = sorted({i for i in grades.relevant_ids if 1 <= i <= len(documents)})
         relevant = [documents[i - 1] for i in ids]
-        logger.info("Graded %d/%d chunks as relevant", len(relevant), len(documents))
-        return {"relevant_documents": relevant}
+        logger.info(
+            "Graded %d/%d chunks as relevant to %r",
+            len(relevant),
+            len(documents),
+            grades.target,
+        )
+        return {"relevant_documents": relevant, "grading_target": grades.target}
 
     async def rewrite_query(self, state: GraphState) -> dict:
         """Reformulate the search query for one more search attempt.

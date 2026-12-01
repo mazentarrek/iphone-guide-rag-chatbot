@@ -38,6 +38,7 @@ class GraphState(TypedDict, total=False):
     documents: list[Document]  # candidates returned by the vector search
     reranked_documents: list[Document]  # best candidates after reranking
     relevant_documents: list[Document]  # chunks that passed grading
+    grading_target: str  # the feature the grader looked for (shown in the UI)
     retry_count: int
     answer: str
     sources: list[dict]  # citations built from chunk metadata
@@ -55,6 +56,7 @@ def new_turn_input(message: str) -> GraphState:
         documents=[],
         reranked_documents=[],
         relevant_documents=[],
+        grading_target="",
         retry_count=0,
         answer="",
         sources=[],
