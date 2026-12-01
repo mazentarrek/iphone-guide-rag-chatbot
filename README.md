@@ -234,11 +234,33 @@ structure is recovered from font sizes, found by inspecting the PDF:
 | Labels drawn on screenshots | Helvetica font | dropped (fragmented, out of order) |
 | Cover, table of contents, legal page | pages 1–7 and 162 | excluded |
  
+**Why this matters for citations:** every answer must cite its page and
+section, so every paragraph needs to know which chapter, section and
+subsection it belongs to. Plain-text loaders (e.g. LangChain's `PyPDFLoader`)
+return each page as one string with no font information, so headings can't be
+told apart from body text. With no bookmarks to fall back on, the font size of
+each heading is the reliable signal for the document's structure.
+
 **PyMuPDF** was chosen over plain-text loaders because it exposes font size
 and position for each text span. Blocks are sorted into reading order, the
 current section is **carried across page breaks**, and a new chapter resets
 the section. Page numbers are converted from PyMuPDF's 0-based index to the
 printed 1-based page numbers (they match in this PDF). Output: 1,840 paragraphs.
+
+**Example: page 40** becomes 10 paragraph Documents (texts shortened):
+
+| Page | Chapter | Section | Text |
+|---|---|---|---|
+| 40 | Basics | Charge and monitor the battery | "Note: Connecting iPhone to a power outlet …" |
+| | | *(5 more paragraphs of the battery section)* | |
+| 40 | Basics | Travel with iPhone | "If you travel outside your carrier's network area …" |
+| 40 | Basics | Travel with iPhone | "Turn on Airplane Mode. Swipe up from the bottom edge …" |
+| | | *(2 more paragraphs)* | |
+
+The battery section starts on page 39, so the first paragraphs of page 40 keep
+its name although their heading is on the previous page. The 14 pt heading
+"Travel with iPhone" in the middle of the page starts a new section, and the
+footer ("Chapter 3 Basics 40") is not in any Document.
  
 ### Chunking (`chatbot/ingestion/chunking.py`)
  
