@@ -46,7 +46,14 @@ class LLMReranker:
     """Listwise reranker: one LLM call scores every candidate passage."""
 
     def __init__(self, llm: BaseChatModel) -> None:
-        self._scorer = llm.with_structured_output(RerankScores)
+        # Function calling, not the default strict JSON-schema mode: with this
+        # nested schema (a list of {id, score} objects) strict mode measured
+        # 6.5-8.7 s per call, over the 5 s rerank timeout, versus 1.6-2.0 s
+        # here with the same prompt and output. The ids are still validated
+        # in code (_collect_scores), so nothing relies on strict mode.
+        self._scorer = llm.with_structured_output(
+            RerankScores, method="function_calling"
+        )
 
     async def arerank(
         self, query: str, documents: list[Document], top_n: int
