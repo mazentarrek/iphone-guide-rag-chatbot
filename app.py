@@ -17,7 +17,11 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
 
 from chatbot.export import build_answer_pdf
-from chatbot.pipeline.citations import format_sources
+from chatbot.pipeline.citations import (
+    citation_label,
+    format_sources,
+    passage_markdown,
+)
 from chatbot.pipeline.graph import build_graph
 from chatbot.pipeline.streaming import Reply, Token, stream_turn
 from chatbot.tracing import configure_tracing, turn_config
@@ -147,12 +151,23 @@ async def handle_message(message: cl.Message) -> None:
 
 
 async def _finish_reply(reply: cl.Message, question: str, event: Reply) -> None:
-    """Complete the reply: fixed text if nothing streamed, sources, PDF button."""
+    """Complete the reply: fixed text, sources, passages and the PDF button."""
     if not reply.content:  # refusals and input errors are not streamed
         reply.content = event.answer
     sources = format_sources(event.sources)
     if sources:
         await reply.stream_token(f"\n\n{sources}")
+        # One side-panel element per source, named "[n]". Chainlit links every
+        # "[n]" in the message to it, so clicking a citation marker in the
+        # answer or the sources list shows the exact passage from the guide.
+        reply.elements = [
+            cl.Text(
+                name=citation_label(source),
+                content=passage_markdown(source),
+                display="side",
+            )
+            for source in event.sources
+        ]
         # Only answers grounded in the guide (they have sources) get a PDF.
         # The payload travels to the browser and back with the click, so the
         # server keeps no per-answer state. Editing it would only change the
@@ -166,7 +181,11 @@ async def _finish_reply(reply: cl.Message, question: str, event: Reply) -> None:
                     "question": question,
                     "standalone_question": event.standalone_question,
                     "answer": event.answer,
-                    "sources": event.sources,
+                    # The PDF lists pages and sections, not passage text.
+                    "sources": [
+                        {k: v for k, v in source.items() if k != "text"}
+                        for source in event.sources
+                    ],
                 },
             )
         ]
