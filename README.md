@@ -224,7 +224,7 @@ tested on its own:
 
 ```
 load_pdf (loader.py)      PDF → 1,840 paragraphs with page and section labels
-chunk_documents (chunking.py)   paragraphs → 320 section-based chunks
+chunk_documents (chunking.py)   paragraphs → 322 section-based chunks
 index_chunks (indexing.py)      chunks → embedded and stored in Qdrant
 ```
 
@@ -271,6 +271,14 @@ starts, on the same row, is an icon: it becomes `[icon]` ("then tap [icon].").
 The answer prompt tells the model to write it as "the icon", or "the Airplane
 Mode icon" when the passage names it, and never to guess what it looks like.
 
+**Bold text:** the guide starts most steps with a semibold title ("Turn on
+Airplane Mode.") and marks notes with "Note:" or "Important:". Spans in a bold
+font are kept as Markdown bold (880 paragraphs), so a chunk reads
+"**Turn on Airplane Mode.** Swipe up…": the passage panel shows where each step
+starts, and the model sees the steps as the guide structures them. The chunker
+measures sizes without the `**` markers, so formatting never changes where a
+section is split.
+
 **Example: page 40** becomes 10 paragraph Documents (texts shortened):
 
 | Page | Chapter | Section | Text |
@@ -293,7 +301,7 @@ lengths (median 700 characters, but up to 28,000 for VoiceOver):
  
 1. **Sections are hard boundaries:** a chunk never mixes two sections, so each
    chunk is one topic with one section to cite.
-2. **1,500-character cap** (≈375 tokens). This keeps **81%** of sections whole
+2. **1,500-character cap** (≈375 tokens). This keeps **80%** of sections whole
    and never cuts a paragraph (the longest is 811 characters). Longer sections
    are split by packing whole paragraphs, keeping subsections together.
 3. **One-paragraph overlap**, only when a section is split, so an introduction
@@ -313,10 +321,10 @@ mix topics), page-based (sections cross pages), semantic chunking (re-guesses
 boundaries the headings already give, at extra cost), LLM-written chunks
 (generated text would conflict with grounding).
  
-Result: **320 chunks** (median 850 characters, max 1,583 including the heading
-and subsection titles),
-70 of which span two pages. 177 of the 218 sections are a single chunk; the
-other 41 are split.
+Result: **322 chunks** (median 865 characters, max 1,603 including the heading,
+subsection titles and Markdown markers),
+70 of which span two pages. 175 of the 218 sections are a single chunk; the
+other 43 are split.
 
 **Example: a split section.** "Basics > Charge and monitor the battery"
 (pp. 39–40, about 2,000 characters, no subsections) is packed paragraph by
@@ -326,8 +334,8 @@ paragraphs about the battery level:
 
 | Chunk | Pages | Size | Paragraphs |
 |---|---|---|---|
-| 64 | 39–40 | 1,278 chars | 7: "iPhone has an internal, lithium-ion rechargeable battery…" … "The battery icon in the upper-right corner shows the battery level…" |
-| 65 | 40 | 850 chars | 3: "The battery icon in the upper-right corner…" (overlap), "Important: If iPhone is very low on power…", "Rechargeable batteries have a limited number of charge cycles…" |
+| 64 | 39–40 | 1,294 chars | 7: "iPhone has an internal, lithium-ion rechargeable battery…" … "The battery icon in the upper-right corner shows the battery level…" |
+| 65 | 40 | 854 chars | 3: "The battery icon in the upper-right corner…" (overlap), "Important: If iPhone is very low on power…", "Rechargeable batteries have a limited number of charge cycles…" |
 
 A section with subsections is packed **subsection by subsection** instead:
 "iPhone at a Glance > Buttons" (3,554 characters) becomes four chunks, one per
@@ -357,7 +365,7 @@ just "… > Buttons".
    current loader and chunker (no duplicates or leftovers). The collection name
    includes the embedding model (see [Model choices](#model-choices)).
 3. **Embed and upload:** LangChain's `QdrantVectorStore.add_documents` embeds
-   the chunks in batches of 64 (5 embedding requests for 320 chunks) and stores
+   the chunks in batches of 64 (6 embedding requests for 322 chunks) and stores
    each one as a Qdrant point:
 
    | Part of the point | Content | Used for |
@@ -366,7 +374,7 @@ just "… > Buttons".
    | Vector | 1,536 numbers from the embedding model | Similarity search |
    | Payload | Chunk text and all metadata above | Text for the LLM, pages and sections for citations |
 
-4. **Count check:** the script fails if Qdrant does not hold exactly 320
+4. **Count check:** the script fails if Qdrant does not hold exactly 322
    points, so a partial upload can't go unnoticed.
 
 Recreating the collection leaves the index empty while the upload runs. That's fine here because ingestion is run once, before the app
@@ -379,7 +387,7 @@ alias to it instead.
  
 | Role | Model | Why |
 |---|---|---|
-| Embeddings | `text-embedding-3-small` (OpenAI, 1,536 dimensions) | Strong enough for 320 chunks of plain English; fast and cheap; hosted, so no model weights in the image; same API key as the chat model. |
+| Embeddings | `text-embedding-3-small` (OpenAI, 1,536 dimensions) | Strong enough for 322 chunks of plain English; fast and cheap; hosted, so no model weights in the image; same API key as the chat model. |
 | Chat | `gpt-6-luna` (OpenAI), reasoning effort `low` | OpenAI's efficient tier for high-volume, focused tasks; four short LLM calls run per question, so latency and cost matter more than deep reasoning. Supports structured output, used by the analysis, reranking and grading steps. |
  
 **Consistency:** ingestion and the app both build the embedding model through
@@ -422,7 +430,7 @@ every fourth turn, which runs after the reply has been sent.
 uv run pytest
 ```
 
-63 tests, no API keys or network needed: the LLM is a scripted fake that
+67 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
