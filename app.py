@@ -13,6 +13,7 @@ import time
 from functools import lru_cache
 
 import chainlit as cl
+from chainlit.utils import utc_now
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
 
@@ -23,7 +24,13 @@ from chatbot.pipeline.citations import (
     passage_markdown,
 )
 from chatbot.pipeline.graph import build_graph
-from chatbot.pipeline.streaming import Reply, Token, stream_turn
+from chatbot.pipeline.streaming import (
+    Reply,
+    StepFinished,
+    StepStarted,
+    Token,
+    stream_turn,
+)
 from chatbot.tracing import configure_tracing, turn_config
 from chatbot.vectorstore import CollectionNotFoundError
 
@@ -126,6 +133,7 @@ async def handle_message(message: cl.Message) -> None:
     started = time.perf_counter()
     reply = cl.Message(content="")
     sent = False
+    steps = PipelineSteps()
 
     try:
         async for event in stream_turn(
@@ -133,12 +141,17 @@ async def handle_message(message: cl.Message) -> None:
         ):
             if isinstance(event, Token):
                 await reply.stream_token(event.text)
+            elif isinstance(event, StepStarted):
+                await steps.start(event)
+            elif isinstance(event, StepFinished):
+                await steps.finish(event)
             elif not sent:
                 await _finish_reply(reply, message.content, event)
                 sent = True
                 logger.info("Reply ready in %.1fs", time.perf_counter() - started)
     except Exception:
         logger.exception("Turn failed")
+        await steps.fail_open_steps()
         if not sent:
             await cl.Message(content=TURN_ERROR_MESSAGE).send()
         return
@@ -148,6 +161,58 @@ async def handle_message(message: cl.Message) -> None:
         await cl.Message(content=TURN_ERROR_MESSAGE).send()
         return
     logger.info("Turn completed in %.1fs", time.perf_counter() - started)
+
+
+class PipelineSteps:
+    """Shows each pipeline step in the chat as it runs ("Using reranking").
+
+    A step appears, collapsed, when its node starts, and is filled in when
+    the node finishes: what it did (the question as understood, the passages
+    found and their rerank scores, what the relevance check looked for) and
+    how long it took. Clicking it opens the details, so anyone can see how an
+    answer, or a refusal, was reached.
+    """
+
+    def __init__(self) -> None:
+        self._open: dict[str, cl.Step] = {}  # node -> its running step
+
+    def _new_step(self, label: str) -> cl.Step:
+        # Explicit parent: the step belongs to this turn's run, next to the
+        # reply, not inside it.
+        current = cl.context.current_step
+        return cl.Step(
+            name=label,
+            type="tool",
+            parent_id=current.id if current else None,
+            show_input=False,
+        )
+
+    async def start(self, event: StepStarted) -> None:
+        step = self._new_step(event.label)
+        step.start = utc_now()
+        self._open[event.node] = step
+        await step.send()
+
+    async def finish(self, event: StepFinished) -> None:
+        # The memory step is only described once it has acted, so it has no
+        # running step yet: create it now.
+        step = self._open.pop(event.node, None)
+        is_new = step is None
+        if is_new:
+            step = self._new_step(event.label)
+            step.start = utc_now()
+        step.output = f"{event.summary}\n\n*{event.seconds:.1f} s*"
+        step.end = utc_now()
+        await (step.send() if is_new else step.update())
+
+    async def fail_open_steps(self) -> None:
+        """Mark steps that were running when the turn failed."""
+        for step in self._open.values():
+            step.output = "Stopped: something went wrong."
+            step.is_error = True
+            step.end = utc_now()
+            await step.update()
+        self._open.clear()
 
 
 async def _finish_reply(reply: cl.Message, question: str, event: Reply) -> None:
