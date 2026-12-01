@@ -73,6 +73,7 @@ the image (`.env` is excluded by `.dockerignore`) or committed (`.gitignore`).
 | `scripts/ingest.py` | Runs the ingestion pipeline. |
 | `scripts/evaluate.py` | Repeated real-model evaluation (behaviour + latency). |
 | `tests/` | Offline unit tests (scripted fake LLM, in-memory vector store). |
+| `public/`, `.chainlit/config.toml`, `chainlit.md` | UI branding (Henkel-style red/white theme, logo, favicon, avatar) and welcome screen. |
  
 ### The LangGraph pipeline
  
@@ -403,3 +404,6 @@ uv run ruff check . && uv run ruff format .
  
 Requires Python 3.13 and [uv](https://docs.astral.sh/uv/).
  
+---
+
+<sub>Demo built for the Henkel GenAI Solutions assessment. Not an official Henkel product. Henkel and the Henkel logo are trademarks of Henkel AG &amp; Co. KGaA, used here only to style the demo UI.</sub>
