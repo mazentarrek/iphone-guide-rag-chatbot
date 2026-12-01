@@ -218,6 +218,21 @@ Ingestion is run once by the maintainer (the evaluator does not need to run it):
 uv sync
 uv run python -m scripts.ingest
 ```
+
+`scripts/ingest.py` runs three independent steps, each in its own module and
+tested on its own:
+
+```
+load_pdf (loader.py)      PDF → 1,840 paragraphs with page and section labels
+chunk_documents (chunking.py)   paragraphs → 320 section-based chunks
+index_chunks (indexing.py)      chunks → embedded and stored in Qdrant
+```
+
+The loader decides *what each piece of text is and where it sits*; the chunker
+decides *how pieces are grouped for retrieval*; the indexer turns chunks into
+vectors. The embedding model and Qdrant client come from `chatbot/models.py`
+and `chatbot/vectorstore.py`, the same functions the app uses, so documents and
+questions are always embedded by the same model.
  
 ### Loading (`chatbot/ingestion/loader.py`)
  
@@ -277,14 +292,40 @@ lengths (median 700 characters, but up to 28,000 for VoiceOver):
    character-level overlap is needed because nothing is cut mid-sentence.
 4. **Heading path prepended** to every chunk ("Basics > Travel with iPhone"),
    so short bullets and later pieces of a split section keep their context in
-   the embedding.
+   the embedding. When a chunk spans several subsections (e.g. a section intro
+   followed by "Sleep/Wake button"), the heading path stops at the section and
+   each subsection's title is written as a `### ` line before its paragraphs,
+   so no subsection title is lost from the index.
+5. **Fragments under 30 characters are dropped** (e.g. a heading with no text
+   under it).
+
 Rejected alternatives: fixed-size and sentence splitting (cut procedures and
 mix topics), page-based (sections cross pages), semantic chunking (re-guesses
 boundaries the headings already give, at extra cost), LLM-written chunks
 (generated text would conflict with grounding).
  
-Result: **320 chunks** (median 850 characters, max 1,570 including the heading),
-70 of which span two pages.
+Result: **320 chunks** (median 850 characters, max 1,583 including the heading
+and subsection titles),
+70 of which span two pages. 177 of the 218 sections are a single chunk; the
+other 41 are split.
+
+**Example: a split section.** "Basics > Charge and monitor the battery"
+(pp. 39–40, about 2,000 characters, no subsections) is packed paragraph by
+paragraph into two chunks. The second chunk starts by repeating the last
+paragraph of the first (the overlap), so the cut doesn't separate two
+paragraphs about the battery level:
+
+| Chunk | Pages | Size | Paragraphs |
+|---|---|---|---|
+| 64 | 39–40 | 1,278 chars | 7: "iPhone has an internal, lithium-ion rechargeable battery…" … "The battery icon in the upper-right corner shows the battery level…" |
+| 65 | 40 | 850 chars | 3: "The battery icon in the upper-right corner…" (overlap), "Important: If iPhone is very low on power…", "Rechargeable batteries have a limited number of charge cycles…" |
+
+A section with subsections is packed **subsection by subsection** instead:
+"iPhone at a Glance > Buttons" (3,554 characters) becomes four chunks, one per
+button, each starting with one overlap paragraph. The overlap paragraph is part
+of the chunk's text but not of its label, so the chunks are cited as
+"… > Buttons > Home button", "… > Buttons > Volume controls" and so on, not
+just "… > Buttons".
  
 ### Metadata stored per chunk
  
@@ -299,10 +340,29 @@ Result: **320 chunks** (median 850 characters, max 1,570 including the heading),
  
 ### Indexing (`chatbot/ingestion/indexing.py`)
  
-The collection is **recreated on every run** (no duplicates or leftovers), uses
-**cosine** distance, and uploads in batches with deterministic point IDs. The
-script verifies that the stored count equals the chunk count. The vector size
-is read from the model rather than hardcoded.
+1. **Vector size from the model:** one short probe text is embedded and its
+   length (1,536 for `text-embedding-3-small`) is used to create the
+   collection. A hardcoded number would break silently if the model changed.
+2. **Collection recreated on every run:** deleted if it exists, then created
+   with that size and **cosine** distance, so the index always matches the
+   current loader and chunker (no duplicates or leftovers). The collection name
+   includes the embedding model (see [Model choices](#model-choices)).
+3. **Embed and upload:** LangChain's `QdrantVectorStore.add_documents` embeds
+   the chunks in batches of 64 (5 embedding requests for 320 chunks) and stores
+   each one as a Qdrant point:
+
+   | Part of the point | Content | Used for |
+   |---|---|---|
+   | ID | UUID derived from the collection name and `chunk_index` | Re-runs and retries overwrite instead of duplicating |
+   | Vector | 1,536 numbers from the embedding model | Similarity search |
+   | Payload | Chunk text and all metadata above | Text for the LLM, pages and sections for citations |
+
+4. **Count check:** the script fails if Qdrant does not hold exactly 320
+   points, so a partial upload can't go unnoticed.
+
+Recreating the collection leaves the index empty while the upload runs. That's fine here because ingestion is run once, before the app
+is deployed; a live system would build a new collection and switch a Qdrant
+alias to it instead.
  
 ---
  
@@ -353,7 +413,7 @@ every fourth turn, which runs after the reply has been sent.
 uv run pytest
 ```
 
-57 tests, no API keys or network needed: the LLM is a scripted fake that
+61 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
@@ -394,6 +454,8 @@ refused, or small talk) and that every turn stays under 15 s. Latest result:
 - **Layout assumptions:** font-size heading detection and the single-column
   reading order are specific to this PDF. Another document would need its
   thresholds re-measured (they are configurable in `LoaderConfig`).
+- **Tables are indexed as plain text:** the few tables in the guide keep their
+  words but not their rows and columns.
 - **The guide covers iOS 7.1 only.** Features from later iPhones (Face ID,
   USB-C, …) are correctly reported as not covered.
 - **Conversation memory is in-process:** it resets when the container restarts.
