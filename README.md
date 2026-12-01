@@ -39,7 +39,8 @@ Open **http://localhost:8000** (the app listens on **port 8000**).
 | `EMBEDDING_MODEL` | no | Defaults to `openai:text-embedding-3-small` |
 | `CHAT_MODEL` | no | Defaults to `openai:gpt-6-luna` |
 | `CHAT_REASONING_EFFORT` | no | Defaults to `low` |
-| `RERANKER_ENABLED` | no | Defaults to `true`; `false` keeps the vector search order |
+| `HYBRID_SEARCH` | no | Defaults to `true` (vector + BM25 keyword search); `false` for vector search only |
+| `RERANKER_ENABLED` | no | Defaults to `true`; `false` keeps the search order |
 | `LANGSMITH_TRACING` | no | `true` to send a trace of every turn to LangSmith (default `false`) |
 | `LANGSMITH_API_KEY` | no | LangSmith API key; required only when tracing is on |
 | `LANGSMITH_PROJECT` | no | LangSmith project name (default `iphone-guide-rag-chatbot`) |
@@ -66,12 +67,14 @@ the image (`.env` is excluded by `.dockerignore`) or committed (`.gitignore`).
 | `chatbot/config.py` | Typed settings from environment variables (pydantic-settings). |
 | `chatbot/models.py` | The only place models are built (embeddings + chat). |
 | `chatbot/vectorstore.py` | Qdrant connection, shared by ingestion and the app. |
+| `chatbot/sparse.py` | BM25 keyword vectors for hybrid search (plain Python, no model). |
 | `chatbot/tracing.py` | Optional LangSmith tracing setup and per-turn run config. |
 | `chatbot/export.py` | Renders a cited answer as a PDF. |
 | `chatbot/ingestion/` | `loader.py` → `chunking.py` → `indexing.py`. |
 | `chatbot/pipeline/` | LangGraph state, nodes, prompts, graph, reranker, streaming, citation rendering. |
 | `scripts/ingest.py` | Runs the ingestion pipeline. |
 | `scripts/evaluate.py` | Repeated real-model evaluation (behaviour + latency). |
+| `scripts/evaluate_retrieval.py` | Retrieval evaluation: where the right page ranks (hit rate, MRR). |
 | `tests/` | Offline unit tests (scripted fake LLM, in-memory vector store). |
 | `public/`, `.chainlit/config.toml`, `chainlit.md` | UI branding (Henkel-style red/white theme, logo, favicon, avatar) and welcome screen. |
  
@@ -96,7 +99,7 @@ check_input ─(invalid)─▶ reject_input ─▶ [memory]
 | `check_input` | no | Rejects empty messages and messages over 1,000 characters before any API call. |
 | `analyze_query` | yes | Classifies intent (question / small talk) and rewrites the message into a **standalone question** using the conversation history ("Can I schedule it?" → "Can I schedule Airplane Mode…?"). |
 | `respond_small_talk` | yes | Replies to greetings and thanks without retrieval, and without stating any facts. |
-| `retrieve` | no | Vector search in Qdrant with the search query (12 candidate chunks). |
+| `retrieve` | no | Hybrid search in Qdrant (vector + BM25 keywords) with the search query: 12 candidate chunks (see [Hybrid search](#hybrid-search)). Retried up to 3 times on a dropped connection or server error. |
 | `rerank` | yes | Scores all 12 candidates 0–10 in one call and keeps the best 5 (see [Reranking](#reranking)). |
 | `grade_documents` | yes | Names the exact feature asked about (`target`), then keeps only chunks that explicitly cover it. |
 | `rewrite_query` | yes | If nothing is relevant, rephrases the **search query only** and searches once more. The question being answered never changes, so a rewrite can't turn "Face ID" into "Touch ID". |
@@ -135,19 +138,63 @@ runs, so summarizing never delays what the user sees
 
 ## Bonus features
 
+### Hybrid search
+
+Each search runs two searches in **one Qdrant query** and merges them:
+
+- **Vector search** (dense embeddings) matches *meaning*: "share my iPhone's
+  internet with my laptop" finds Personal Hotspot without sharing a word.
+- **BM25 keyword search** (sparse vectors) matches *exact words*. Short
+  queries in the guide's own wording ("Shake to undo", "Set a sleep timer")
+  carry too little meaning for an embedding, but their words appear verbatim
+  in the right chunk.
+
+The two rankings are merged with **Reciprocal Rank Fusion** (RRF): a chunk
+scores 1 / (60 + rank) in each list and the scores are added, so chunks
+ranked well by both come first, and a chunk found by only one search can
+still make the 12 candidates.
+
+**BM25 without a model download** (`chatbot/sparse.py`): chunks and queries
+are tokenized the same way (lower case, no stopwords such as "how do I",
+plurals made singular, markup like `**` and `[icon]` removed). Each chunk's
+sparse vector holds a BM25 weight per word (repeated words add less, long
+chunks are normalised to the average length); word ids are a stable hash of
+the word. The other half of BM25, how rare a word is across the guide (IDF),
+is computed by Qdrant itself (`Modifier.IDF` on the collection). So there is
+no FastEmbed model, no extra dependency and no extra API call, and a search
+takes the same time as vector search alone (about 0.5 s, mostly the
+embedding call).
+
+**Measured** with `scripts/evaluate_retrieval.py` on the same index
+(31 questions, see [Retrieval evaluation](#retrieval-evaluation)):
+
+| | Vector only | Hybrid | Hybrid + reranking |
+|---|---|---|---|
+| Short queries in the top 12 | 67% (3 missed) | **100%** | 100% |
+| Short queries in the top 5 | 56% | 89% | **100%** |
+| All questions in the top 5 | 87% | 97% | **100%** |
+
+Hybrid search gets the right chunk into the candidates; the reranker then
+moves it to the top ("Shake to undo": not retrieved → #7 → #1 after
+reranking). The trade-off: three paraphrased questions moved from #1 to #2
+in the search order (MRR 1.00 → 0.85), still in the top 5 and reranked first.
+
+The index must contain the keyword vectors: if the collection was built
+before hybrid search, the app stops with a message to re-run ingestion
+(or set `HYBRID_SEARCH=false`).
+
 ### Reranking
 
-Vector search compares the question and each chunk as two separate vectors:
-fast enough to search everything, but it measures topic similarity, not
-whether a chunk answers the question. So `retrieve` fetches a wide pool of
-**12 candidates** and `rerank` reorders them, keeping the **best 5** for
-grading and generation.
+Search ranks chunks by similarity to the question, which measures topic
+closeness, not whether a chunk answers the question. So `retrieve` fetches a
+wide pool of **12 candidates** and `rerank` reorders them, keeping the
+**best 5** for grading and generation.
 
 The reranker is the chat model used as a **listwise reranker** (the RankGPT
 approach): one structured-output call reads the question with all 12 passages
 and scores each 0–10. Its output is validated, not trusted: unknown ids are
 ignored, scores are clamped to 0–10, unscored passages count as 0, and ties
-keep the vector order. Each kept chunk carries its `rerank_score` in metadata
+keep the search order. Each kept chunk carries its `rerank_score` in metadata
 (visible in logs and traces).
 
 - **Why an LLM instead of a cross-encoder or Cohere Rerank:** no model
@@ -155,7 +202,7 @@ keep the vector order. Each kept chunk carries its `rerank_score` in metadata
   and no second API key for the evaluator. The cost is one extra LLM call of
   about 1–2 s.
 - **Fail-safe:** reranking only improves the order, so if it fails or takes
-  longer than 5 s, the vector order is kept and the turn continues.
+  longer than 5 s, the search order is kept and the turn continues.
 - **Function calling, not strict JSON mode:** the scores are a list of
   `{id, score}` objects, and OpenAI's strict JSON-schema mode took 6.5–8.7 s
   per call for that nested shape (so every rerank hit the 5 s timeout), versus
@@ -367,17 +414,20 @@ just "… > Buttons".
    length (1,536 for `text-embedding-3-small`) is used to create the
    collection. A hardcoded number would break silently if the model changed.
 2. **Collection recreated on every run:** deleted if it exists, then created
-   with that size and **cosine** distance, so the index always matches the
-   current loader and chunker (no duplicates or leftovers). The collection name
-   includes the embedding model (see [Model choices](#model-choices)).
+   with that size and **cosine** distance, plus a sparse vector `bm25` with
+   Qdrant's IDF modifier for keyword search (see [Hybrid search](#hybrid-search)),
+   so the index always matches the current loader and chunker (no duplicates
+   or leftovers). The collection name includes the embedding model (see
+   [Model choices](#model-choices)).
 3. **Embed and upload:** LangChain's `QdrantVectorStore.add_documents` embeds
-   the chunks in batches of 64 (6 embedding requests for 322 chunks) and stores
-   each one as a Qdrant point:
+   the chunks in batches of 64 (6 embedding requests for 322 chunks), computes
+   their BM25 vectors locally, and stores each one as a Qdrant point:
 
    | Part of the point | Content | Used for |
    |---|---|---|
    | ID | UUID derived from the collection name and `chunk_index` | Re-runs and retries overwrite instead of duplicating |
-   | Vector | 1,536 numbers from the embedding model | Similarity search |
+   | Dense vector | 1,536 numbers from the embedding model | Search by meaning |
+   | Sparse vector `bm25` | A BM25 weight for each word in the chunk | Search by exact words |
    | Payload | Chunk text and all metadata above | Text for the LLM, pages and sections for citations |
 
 4. **Count check:** the script fails if Qdrant does not hold exactly 322
@@ -439,7 +489,7 @@ every fourth turn, which runs after the reply has been sent.
 uv run pytest
 ```
 
-69 tests, no API keys or network needed: the LLM is a scripted fake that
+76 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
@@ -447,7 +497,7 @@ vector store. They cover:
 |---|---|
 | `test_loader.py`, `test_chunking.py` | Section detection, page numbers, chunk boundaries and metadata (against the real PDF) |
 | `test_citations.py` | Sources come from metadata; invented `[n]` markers are dropped |
-| `test_graph.py` | Every route: small talk, answer, retry then refuse, invalid input, per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message |
+| `test_graph.py` | Every route: small talk, answer, retry then refuse, invalid input, per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message; a dropped search connection is retried, other errors are not |
 | `test_reranker.py` | Score ordering, ties, invalid model output, fallback on error and on timeout, reranking again on retry |
 | `test_memory.py` | Summary folding, history bounded over 16 turns, summary reaches query analysis, failed summary keeps history |
 | `test_streaming.py` | Tokens then exactly one reply; the reply arrives before the memory step |
@@ -455,6 +505,7 @@ vector store. They cover:
 | `test_export.py` | PDF content and order, lists and bold, characters the PDF font can't draw |
 | `test_models.py` | The warning filter matches only the intended warning |
 | `test_evaluate_retrieval.py` | The retrieval metrics: ranks, hit rates and MRR |
+| `test_sparse.py` | BM25 tokenizing and weights; indexing and hybrid search end to end on Qdrant in local mode; a clear error if the index has no keyword vectors |
 
 ### Real-model evaluation
 
@@ -472,8 +523,9 @@ refused, or small talk) and that every turn stays under 15 s. Latest result:
 ### Retrieval evaluation
 
 ```bash
-uv run python -m scripts.evaluate_retrieval              # vector search + reranking
-uv run python -m scripts.evaluate_retrieval --no-rerank  # vector search only, no LLM
+uv run python -m scripts.evaluate_retrieval               # search + reranking
+uv run python -m scripts.evaluate_retrieval --no-rerank   # search only, no LLM
+uv run python -m scripts.evaluate_retrieval --dense-only  # vector search only
 ```
 
 Isolates retrieval, so search changes can be compared with numbers. 31
@@ -482,20 +534,21 @@ the PDF), run through the app's own `retrieve` and `rerank` nodes. It reports
 where the first chunk from that page ranks: **hit@12** (among the candidates),
 **hit@5** (among the chunks passed on, before and after reranking) and **MRR**
 (1.0 = always first). Questions come in three kinds, because keyword and
-vector search fail differently:
+vector search fail differently. Results with vector search only, then with
+hybrid search (the default):
 
-| Kind | Example | hit@12 | hit@5 vector | hit@5 reranked | MRR |
+| Kind | Example | hit@12 | hit@5 search | hit@5 reranked | MRR |
 |---|---|---|---|---|---|
-| Exact term (12) | "How do I set up Personal Hotspot?" | 100% | 100% | 100% | 1.00 |
-| Paraphrase (10) | "How can I share my iPhone's internet connection with my laptop?" | 100% | 100% | 100% | 1.00 |
-| Short, guide's wording (9) | "Shake to undo", "Set a sleep timer" | 67% | 56% | 67% | 0.16 |
+| Exact term (12) | "How do I set up Personal Hotspot?" | 100% → 100% | 100% → 100% | 100% → 100% | 1.00 → 1.00 |
+| Paraphrase (10) | "How can I share my iPhone's internet connection with my laptop?" | 100% → 100% | 100% → 100% | 100% → 100% | 1.00 → 0.85 |
+| Short, guide's wording (9) | "Shake to undo", "Set a sleep timer" | 67% → **100%** | 56% → **89%** | 67% → **100%** | 0.16 → 0.43 |
 
-Full questions find their page first every time. Short queries are the weak
-spot: a few words carry little meaning for an embedding, so 3 of the 9
-("Shake to undo", "Set a sleep timer", "Show or hide a group") are not among
-the 12 candidates at all. Reranking rescues the ones that are (e.g. "Search by
-timeframe" moves from #10 to #1), but it can't recover a chunk that was never
-retrieved.
+With vector search alone, full questions found their page first every time,
+but short queries were the weak spot: a few words carry little meaning for an
+embedding, so 3 of the 9 were not among the 12 candidates at all, and
+reranking can't recover a chunk that was never retrieved. Hybrid search
+retrieves all of them, and with reranking the right page reaches the model
+for all 31 questions (see [Hybrid search](#hybrid-search)).
  
 ---
  
