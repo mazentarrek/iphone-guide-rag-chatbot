@@ -78,6 +78,26 @@ async def warm_up() -> None:
         logger.exception("Warm-up failed")
 
 
+@cl.set_starters
+async def starters(user: cl.User | None = None, language: str | None = None) -> list:
+    """Clickable example questions shown on the empty chat screen.
+
+    Each one is a question the guide answers (all are checked by
+    scripts/evaluate.py), so a first-time user sees a cited answer in one
+    click. The arguments are passed by Chainlit and not needed here.
+    """
+    return [
+        cl.Starter(
+            label="Turn on Airplane Mode", message="How do I turn on Airplane Mode?"
+        ),
+        cl.Starter(
+            label="Schedule Do Not Disturb", message="Can I schedule Do Not Disturb?"
+        ),
+        cl.Starter(label="Set up Touch ID", message="How do I set up Touch ID?"),
+        cl.Starter(label="Ask Siri", message="How do I make a request to Siri?"),
+    ]
+
+
 @cl.on_chat_start
 async def start_chat() -> None:
     """Fail early and visibly if the index or credentials are not usable."""
