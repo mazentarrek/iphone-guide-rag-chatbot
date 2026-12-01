@@ -71,7 +71,7 @@ the image (`.env` is excluded by `.dockerignore`) or committed (`.gitignore`).
 | `chatbot/tracing.py` | Optional LangSmith tracing setup and per-turn run config. |
 | `chatbot/export.py` | Renders a cited answer as a PDF. |
 | `chatbot/ingestion/` | `loader.py` → `chunking.py` → `indexing.py`. |
-| `chatbot/pipeline/` | LangGraph state, nodes, prompts, graph, reranker, streaming, citation rendering. |
+| `chatbot/pipeline/` | LangGraph state, nodes, prompts, graph, reranker, streaming, step descriptions for the UI, citation rendering. |
 | `scripts/ingest.py` | Runs the ingestion pipeline. |
 | `scripts/evaluate.py` | Repeated real-model evaluation (behaviour + latency). |
 | `scripts/evaluate_retrieval.py` | Retrieval evaluation: where the right page ranks (hit rate, MRR). |
@@ -289,6 +289,34 @@ Every answer that has sources gets a **Download as PDF** button. The PDF
 follow-ups like "Can I schedule it?"), the answer with its lists and bold
 text, and the cited pages and sections. Small talk and refusals get no button,
 since there is nothing from the guide to export.
+
+### Chat interface
+
+- **Live pipeline steps.** While a question is answered, each step appears
+  in the chat as it runs ("Using reranking…") and stays as a collapsed
+  "Used …" entry with what it did and how long it took. Opening them shows
+  how the answer, or the refusal, was reached:
+
+  | Step | Shows (real example: "Can I schedule it?" after asking about Do Not Disturb) |
+  |---|---|
+  | question analysis | Understood as: **Can I schedule Do Not Disturb on iPhone?** |
+  | guide search | The search query, 12 candidates, the 3 best matches with pages |
+  | reranking | The 5 kept passages with their 0–10 scores (p. 32 Do Not Disturb: **10**) |
+  | relevance check | What it looked for (**scheduling Do Not Disturb on iPhone**) and which passages cover it |
+  | search rewrite | Only when nothing was relevant: the new search query (then a second search) |
+  | answer writing / refusal | How many passages the answer used, or why it refused |
+  | conversation memory | Only when older messages were folded into the summary |
+
+  The steps come from LangGraph's stream (`stream_mode="tasks"` reports when
+  a node starts, `"updates"` what it returned); `chatbot/pipeline/progress.py`
+  turns each update into the text, and `app.py` shows it with Chainlit steps.
+- **Clickable citations.** Every `[n]` in the answer and in the sources list
+  opens the cited passage from the guide in a side panel (page, section and
+  the passage text), so a citation can be checked without opening the PDF.
+- **Starter questions** on the empty chat screen, each one answered by the
+  guide (all are covered by `scripts/evaluate.py`).
+- **File uploads are off:** the assistant only answers from the indexed
+  guide, so an upload button would only mislead.
  
 ---
  
@@ -526,7 +554,7 @@ connection.
 uv run pytest
 ```
 
-76 tests, no API keys or network needed: the LLM is a scripted fake that
+87 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
@@ -537,7 +565,8 @@ vector store. They cover:
 | `test_graph.py` | Every route: small talk, answer, retry then refuse, invalid input, per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message; a dropped search connection is retried, other errors are not |
 | `test_reranker.py` | Score ordering, ties, invalid model output, fallback on error and on timeout, reranking again on retry |
 | `test_memory.py` | Summary folding, history bounded over 16 turns, summary reaches query analysis, failed summary keeps history |
-| `test_streaming.py` | Tokens then exactly one reply; the reply arrives before the memory step |
+| `test_streaming.py` | Tokens then exactly one reply; the reply arrives before the memory step; every step starts then finishes before the reply; a refusal shows the rewrite and the second search; the memory step appears only when it acts |
+| `test_progress.py` | The text shown for each step: resolved follow-ups, search matches, rerank scores, the grading target, skipped reranking, memory folding |
 | `test_tracing.py` | Tracing off by default, on with a key, off without one; run name and session metadata |
 | `test_export.py` | PDF content and order, lists and bold, characters the PDF font can't draw |
 | `test_models.py` | The warning filter matches only the intended warning |
