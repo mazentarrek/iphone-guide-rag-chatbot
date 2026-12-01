@@ -36,7 +36,12 @@ class Settings(BaseSettings):
     # Reasoning effort for the chat model: lower = faster. Four LLM calls run
     # per question, so latency matters more than deep reasoning here.
     chat_reasoning_effort: str = "low"
-    llm_timeout_seconds: int = 30
+    # Per API call, then the OpenAI client retries (llm_max_retries). A normal
+    # call takes 1-3 s; a stuck one should fail fast so its retry still fits
+    # the 15 s response budget (with 30 s, one stuck call took a turn to 53 s).
+    # For the streamed answer this limits the wait for the *next* chunk, not
+    # the whole answer.
+    llm_timeout_seconds: int = 10
     llm_max_retries: int = 2
 
     # --- Conversation / pipeline ---

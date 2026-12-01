@@ -498,15 +498,23 @@ Measured locally with `scripts/evaluate.py` (11 cases × 3 runs, real models):
 | Path | Typical | Slowest seen |
 |---|---|---|
 | Small talk | ~2–3 s | 3.8 s |
-| Answered question (first tokens appear earlier, since the answer is streamed) | ~6–8 s | 9.1 s |
-| Not in the guide (rewrite → second search → refusal) | ~10–11 s | 12.5 s |
+| Answered question (first tokens appear earlier, since the answer is streamed) | ~7–10 s | 11.7 s |
+| Not in the guide (rewrite → second search → refusal) | ~11–13 s | 13.6 s |
 
-All turns stayed under the 15-second budget (median 7.4 s). A refusal is the
+All turns stayed under the 15-second budget (median 8.6 s). A refusal is the
 slowest path because it makes six LLM calls in a row (analysis, then reranking
 and grading twice, with a rewrite between), so a single slow API response
 weighs most there. A question makes
 four LLM calls (analysis, reranking, grading, answer), plus a summary call
 every fourth turn, which runs after the reply has been sent.
+
+**Guarding the worst case.** A normal LLM call takes 1–3 s, but over an
+unstable connection a request can hang with no response. Each call therefore
+times out after **10 s** and the OpenAI client retries it (up to 2 retries),
+so a stuck call costs about 12 s instead of waiting 30 s first (with a 30 s
+timeout, one stuck call took a turn to 53 s). Reranking has its own 5 s limit
+and falls back to the search order; the Qdrant search is retried on a dropped
+connection.
 
 ---
 
