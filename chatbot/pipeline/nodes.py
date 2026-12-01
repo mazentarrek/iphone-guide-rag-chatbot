@@ -139,10 +139,18 @@ class PipelineNodes:
         }
 
     async def respond_small_talk(self, state: GraphState) -> dict:
-        """Reply to greetings and thanks without touching the document."""
-        history = state["messages"][-self._settings.history_messages :]
+        """Reply to greetings and thanks without touching the document.
+
+        Only the latest message is passed, not the conversation. With the
+        history, this ungrounded step could comment on earlier answers using
+        the model's own knowledge (it once added "iOS 7.1 doesn't support
+        Face ID" to a "thanks"). A greeting or thanks needs no context.
+        """
         response = await self._llm.ainvoke(
-            [SystemMessage(content=prompts.SMALL_TALK_SYSTEM), *history]
+            [
+                SystemMessage(content=prompts.SMALL_TALK_SYSTEM),
+                HumanMessage(content=state["question"]),
+            ]
         )
         return _answer(response.text)
 

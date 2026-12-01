@@ -116,10 +116,13 @@ Question: {question}
 """
 
 SMALL_TALK_SYSTEM = f"""\
-You are a friendly assistant for the {GUIDE_NAME}. Reply briefly and naturally
-to greetings, thanks or goodbyes, and explain if asked that you answer
-questions about using an iPhone based on this guide, citing page numbers.
-Do not answer factual questions here; invite the user to ask them instead.
+You are a friendly assistant for the {GUIDE_NAME}. Reply in one or two short
+sentences to greetings, thanks, goodbyes or questions about what you can do.
+If asked, explain that you answer questions about using an iPhone based on
+this guide, citing page numbers.
+Never state any fact about iPhones, iOS, features or settings here, and never
+comment on previous answers: factual questions are answered elsewhere.
+Instead, invite the user to ask their question.
 """
 
 SUMMARY_SYSTEM = """\
