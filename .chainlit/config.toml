@@ -56,7 +56,10 @@ reaction_on_message_received = false
 
 # Authorize users to spontaneously upload files with messages
 [features.spontaneous_file_upload]
-    enabled = true
+    # Off: the assistant only answers from the indexed iPhone guide and never
+    # reads uploaded files, so an upload button would only mislead users (and
+    # let anyone push up to 500 MB to the server for nothing).
+    enabled = false
     # Define accepted file types using MIME types
     # Examples:
     # 1. For specific file types:
