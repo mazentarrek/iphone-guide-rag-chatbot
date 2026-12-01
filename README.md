@@ -247,6 +247,7 @@ structure is recovered from font sizes, found by inspecting the PDF:
 | Chapter number | 55 pt | dropped |
 | Footer | position, y ≥ 720 pt | dropped (size alone is unreliable: tables also use 8.5 pt) |
 | Labels drawn on screenshots | Helvetica font | dropped (fragmented, out of order) |
+| Icons drawn inside sentences | small drawing (6–20 pt) right before a text line on the same row | replaced with `[icon]` (233 in the guide) |
 | Cover, table of contents, legal page | pages 1–7 and 162 | excluded |
  
 **Why this matters for citations:** every answer must cite its page and
@@ -261,6 +262,14 @@ and position for each text span. Blocks are sorted into reading order, the
 current section is **carried across page breaks**, and a new chapter resets
 the section. Page numbers are converted from PyMuPDF's 0-based index to the
 printed 1-based page numbers (they match in this PDF). Output: 1,840 paragraphs.
+
+**Inline icons:** the guide draws some buttons as small vector images inside
+sentences ("…then tap ✈. You can also…"). They aren't text, so plain extraction
+gives "then tap . You can also…". PyMuPDF ends the text line where the icon is
+drawn and starts a new one after it, so a small drawing that ends where a line
+starts, on the same row, is an icon: it becomes `[icon]` ("then tap [icon].").
+The answer prompt tells the model to write it as "the icon", or "the Airplane
+Mode icon" when the passage names it, and never to guess what it looks like.
 
 **Example: page 40** becomes 10 paragraph Documents (texts shortened):
 
@@ -413,7 +422,7 @@ every fourth turn, which runs after the reply has been sent.
 uv run pytest
 ```
 
-61 tests, no API keys or network needed: the LLM is a scripted fake that
+63 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
@@ -446,9 +455,10 @@ refused, or small talk) and that every turn stays under 15 s. Latest result:
  
 ## Known limitations
  
-- **Inline icons are lost.** The guide shows some buttons as small images inside
-  sentences ("…then tap ✈."). Text extraction drops them, so a few answers read
-  "then tap ." The surrounding text and citations are still correct.
+- **Inline icons are named only from context.** 233 icons are marked `[icon]`,
+  but what each one shows is not extracted, so an answer can name an icon only
+  when the passage does. 4 icons drawn in the middle of a text line (not at a
+  line break) are still missed and read "tap ." (pp. 73, 87, 122).
 - **Figure labels are not indexed** (e.g. the labelled iPhone diagram on page 8),
   so questions about the physical position of parts get limited answers.
 - **Layout assumptions:** font-size heading detection and the single-column
