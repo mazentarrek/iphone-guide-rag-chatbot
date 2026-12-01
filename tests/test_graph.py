@@ -7,8 +7,10 @@ and what the user would see. No network calls are made.
 from __future__ import annotations
 
 import pytest
+from httpx import Headers
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
-from chatbot.pipeline.graph import build_graph
+from chatbot.pipeline.graph import build_graph, is_transient_search_error
 from chatbot.pipeline.prompts import REFUSAL_MESSAGE
 from chatbot.pipeline.schemas import QueryAnalysis, RelevanceGrades
 from chatbot.pipeline.state import new_turn_input
@@ -130,3 +132,36 @@ async def test_small_talk_sees_only_the_latest_message(settings, vector_store):
     assert [m.content for m in small_talk_prompt[1:]] == ["thanks"]
     # The earlier question and answer are not in the prompt at all.
     assert not any("Airplane" in m.content for m in small_talk_prompt)
+
+
+class FlakyStore:
+    """Wraps a vector store and fails the first `failures` searches."""
+
+    def __init__(self, store, error: Exception, failures: int = 1) -> None:
+        self._store, self._error, self.failures, self.calls = store, error, failures, 0
+
+    def similarity_search(self, query, k=4, **kwargs):
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise self._error
+        return self._store.similarity_search(query, k=k, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_dropped_search_connection_is_retried(settings, vector_store):
+    store = FlakyStore(vector_store, ResponseHandlingException(OSError("reset")))
+    llm = make_llm(["Open Control Center [1]."], [question("Airplane?")], [grades(1)])
+    state = await run(build_graph(settings, llm, store), "Airplane Mode?")
+    assert store.calls == 2  # failed once, then succeeded
+    assert state["answer"] == "Open Control Center [1]."
+
+
+def test_only_transient_search_errors_are_retried():
+    assert is_transient_search_error(ResponseHandlingException(OSError("reset")))
+    assert is_transient_search_error(
+        UnexpectedResponse(503, "Service Unavailable", b"", Headers())
+    )
+    assert not is_transient_search_error(
+        UnexpectedResponse(404, "Not Found", b"", Headers())
+    )
+    assert not is_transient_search_error(ValueError("bad query"))

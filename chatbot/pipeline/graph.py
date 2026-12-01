@@ -21,6 +21,8 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import RetryPolicy
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from chatbot.config import Settings, get_settings
 from chatbot.models import get_chat_model
@@ -45,6 +47,29 @@ from chatbot.pipeline.nodes import (
 from chatbot.pipeline.reranker import LLMReranker, Reranker
 from chatbot.pipeline.state import GraphState
 from chatbot.vectorstore import get_vector_store
+
+
+def is_transient_search_error(error: Exception) -> bool:
+    """Whether a failed Qdrant call is worth retrying.
+
+    Network failures (a dropped or reset connection) and 5xx server errors
+    usually pass; anything else (a missing collection, a bad request) would
+    fail again, so retrying would only delay the error message.
+    """
+    if isinstance(error, ResponseHandlingException):
+        return True  # no response at all: connection refused, reset, timeout
+    if isinstance(error, UnexpectedResponse):
+        return error.status_code is not None and error.status_code >= 500
+    return False
+
+
+# The OpenAI client already retries failed LLM calls (llm_max_retries); the
+# Qdrant client doesn't, so the search step gets its own retries: up to 3
+# attempts, 0.5 s then 1 s apart, enough for a dropped connection without
+# risking the 15 s response budget.
+SEARCH_RETRY = RetryPolicy(
+    max_attempts=3, initial_interval=0.5, retry_on=is_transient_search_error
+)
 
 
 def build_graph(
@@ -82,7 +107,7 @@ def build_graph(
     graph.add_node(REJECT_INPUT, nodes.reject_input)
     graph.add_node(ANALYZE_QUERY, nodes.analyze_query)
     graph.add_node(RESPOND_SMALL_TALK, nodes.respond_small_talk)
-    graph.add_node(RETRIEVE, nodes.retrieve)
+    graph.add_node(RETRIEVE, nodes.retrieve, retry_policy=SEARCH_RETRY)
     graph.add_node(RERANK, nodes.rerank)
     graph.add_node(GRADE_DOCUMENTS, nodes.grade_documents)
     graph.add_node(REWRITE_QUERY, nodes.rewrite_query)
