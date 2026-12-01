@@ -294,6 +294,8 @@ class PipelineNodes:
                 "id": i,
                 "pages": documents[i - 1].metadata["pages"],
                 "heading_path": documents[i - 1].metadata["heading_path"],
+                # The chunk itself, so the UI can show exactly what was cited.
+                "text": documents[i - 1].page_content,
             }
             for i in ids
         ]
