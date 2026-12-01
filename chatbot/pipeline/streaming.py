@@ -1,11 +1,13 @@
 """Run one chat turn and turn the graph's output into UI-ready events.
 
-The graph is streamed in two modes at once:
+The graph is streamed in three modes at once:
 - "messages": LLM tokens as they are generated, used to show the answer
   being written. Only the nodes that write user-facing text are passed on
   (the analysis, reranking and grading calls return JSON nobody should see).
+- "tasks": an event when each node starts, so the UI can show a step as
+  running ("Using reranking") while it works.
 - "updates": each node's state update as soon as the node finishes, used to
-  know when the reply is complete.
+  describe what the step did and to know when the reply is complete.
 
 A `Reply` event is emitted the moment a reply node finishes, which is before
 the memory step (`summarize_memory`) runs. So the user sees the full answer
@@ -16,6 +18,7 @@ Keeping this out of `app.py` makes it testable without Chainlit.
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
@@ -30,6 +33,7 @@ from chatbot.pipeline.nodes import (
     REJECT_INPUT,
     RESPOND_SMALL_TALK,
 )
+from chatbot.pipeline.progress import LIVE_STEPS, STEP_LABELS, describe_step
 from chatbot.pipeline.state import new_turn_input
 
 # Nodes whose LLM output is the user-facing answer, streamed token by token.
@@ -57,17 +61,41 @@ class Reply:
     standalone_question: str = ""
 
 
+@dataclass(frozen=True)
+class StepStarted:
+    """A pipeline step began (shown as running in the UI)."""
+
+    node: str
+    label: str
+
+
+@dataclass(frozen=True)
+class StepFinished:
+    """A pipeline step ended: what it did, in Markdown, and how long it took."""
+
+    node: str
+    label: str
+    summary: str
+    seconds: float
+
+
+Event = Token | Reply | StepStarted | StepFinished
+
+
 async def stream_turn(
     graph: CompiledStateGraph, message: str, config: RunnableConfig
-) -> AsyncIterator[Token | Reply]:
-    """Run the graph for one user message, yielding tokens and then the reply.
+) -> AsyncIterator[Event]:
+    """Run the graph for one user message, yielding events as they happen.
 
-    Callers must keep iterating after the `Reply`: the graph then runs the
-    memory step, and stopping early would cancel it.
+    Order: step events as nodes start and finish, answer tokens while the
+    answer is written, then the `Reply`. Callers must keep iterating after
+    the `Reply`: the graph then runs the memory step, and stopping early
+    would cancel it.
     """
-    answer, sources, standalone = "", [], ""
+    turn = dict(new_turn_input(message))  # everything produced so far
+    started_at: dict[str, float] = {}  # node -> when it started
     async for mode, data in graph.astream(
-        new_turn_input(message), config, stream_mode=["messages", "updates"]
+        new_turn_input(message), config, stream_mode=["messages", "tasks", "updates"]
     ):
         if mode == "messages":
             chunk, metadata = data
@@ -79,14 +107,30 @@ async def stream_turn(
                 yield Token(chunk.text)
             continue
 
+        if mode == "tasks":
+            # One event when a node starts (it has "input") and one when it
+            # ends; only starts are needed, ends are handled with the update.
+            node = data["name"]
+            if "input" in data:
+                started_at[node] = time.perf_counter()
+                if node in LIVE_STEPS:
+                    yield StepStarted(node, STEP_LABELS[node])
+            continue
+
         # mode == "updates": {node_name: the state keys that node returned}.
         # A node that changes nothing (memory below its limit) reports None.
         for node, update in data.items():
             update = update or {}
-            answer = update.get("answer", answer)
-            sources = update.get("sources", sources)
-            standalone = update.get("standalone_question", standalone)
+            turn |= update
+            summary = describe_step(node, update, turn)
+            if summary is not None:
+                seconds = time.perf_counter() - started_at.get(
+                    node, time.perf_counter()
+                )
+                yield StepFinished(node, STEP_LABELS[node], summary, seconds)
             if node in REPLY_NODES:
                 yield Reply(
-                    answer=answer, sources=sources, standalone_question=standalone
+                    answer=turn["answer"],
+                    sources=turn["sources"],
+                    standalone_question=turn["standalone_question"],
                 )
