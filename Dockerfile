@@ -15,24 +15,29 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# Run as an unprivileged user. The user is created and given /app *before*
+# anything is installed, so every later file is written with the right owner.
+# (A `chown -R` at the end would copy the whole .venv into a new layer,
+# because layers can't modify files from earlier layers: ~600 MB wasted.)
+# Chainlit writes its translation files and uploads under /app at startup.
+RUN useradd --create-home appuser && chown appuser:appuser /app
+USER appuser
+
 # 1) Dependencies only. This layer is cached and rebuilt only when the lock
 #    file changes, so editing code doesn't reinstall every package.
 #    --locked fails the build if uv.lock is out of date instead of silently
-#    resolving new versions; --no-dev leaves out tools like ruff.
-COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --locked --no-dev --no-install-project
+#    resolving new versions; --no-dev leaves out tools like ruff; --no-cache
+#    keeps uv's download cache out of the image (Docker's layer cache already
+#    covers rebuilds).
+COPY --chown=appuser:appuser pyproject.toml uv.lock .python-version ./
+RUN uv sync --locked --no-dev --no-install-project --no-cache
 
 # 2) Application code: only what the app needs at runtime. The ingestion
 #    script and the PDF are not copied, because the index already lives in
 #    Qdrant Cloud.
-COPY chatbot/ ./chatbot/
-COPY app.py chainlit.md ./
-COPY .chainlit/config.toml ./.chainlit/config.toml
-
-# Run as an unprivileged user. Chainlit writes its translation files and
-# uploads under /app at startup, so the user must own the folder.
-RUN useradd --create-home appuser && chown -R appuser:appuser /app
-USER appuser
+COPY --chown=appuser:appuser chatbot/ ./chatbot/
+COPY --chown=appuser:appuser app.py chainlit.md ./
+COPY --chown=appuser:appuser .chainlit/config.toml ./.chainlit/config.toml
 
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
