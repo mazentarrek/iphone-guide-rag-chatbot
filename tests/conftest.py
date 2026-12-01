@@ -49,15 +49,20 @@ class ScriptedLLM(GenericFakeChatModel):
     Plain calls (small talk, rewrite, generate) pop from `messages`.
     Structured calls pop from `analyses` (QueryAnalysis), `rankings`
     (RerankScores) or `grades` (RelevanceGrades), so a test fully controls
-    every decision in the graph. The prompts of structured calls are kept in
-    `structured_inputs` as (schema, messages), so tests can check what a step
-    was asked.
+    every decision in the graph. Prompts are recorded so tests can check what
+    a step was asked: structured calls in `structured_inputs` as (schema,
+    messages), plain calls in `plain_inputs`.
     """
 
     analyses: list = Field(default_factory=list)
     rankings: list = Field(default_factory=list)
     grades: list = Field(default_factory=list)
     structured_inputs: list = Field(default_factory=list)
+    plain_inputs: list = Field(default_factory=list)
+
+    async def ainvoke(self, input, config=None, **kwargs):
+        self.plain_inputs.append(input)
+        return await super().ainvoke(input, config, **kwargs)
 
     def with_structured_output(self, schema, **kwargs):
         queues = {QueryAnalysis: self.analyses, RerankScores: self.rankings}

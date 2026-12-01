@@ -110,3 +110,23 @@ async def test_rewrite_changes_only_the_search_query(settings, vector_store):
     assert len(grading_prompts) == 2
     assert all("Question: How do I use Face ID?" in p for p in grading_prompts)
     assert not any("Touch ID" in p.split("Passages:")[0] for p in grading_prompts)
+
+
+@pytest.mark.asyncio
+async def test_small_talk_sees_only_the_latest_message(settings, vector_store):
+    llm = make_llm(
+        ["Open Control Center [1].", "You're welcome!"],
+        [
+            question("Airplane Mode?"),
+            QueryAnalysis(intent="small_talk", standalone_question=""),
+        ],
+        [grades(1)],
+    )
+    graph = build_graph(settings, llm, vector_store)
+    await run(graph, "How do I turn on Airplane Mode?")
+    await run(graph, "thanks")
+
+    small_talk_prompt = llm.plain_inputs[-1]
+    assert [m.content for m in small_talk_prompt[1:]] == ["thanks"]
+    # The earlier question and answer are not in the prompt at all.
+    assert not any("Airplane" in m.content for m in small_talk_prompt)
