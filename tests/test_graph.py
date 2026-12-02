@@ -227,3 +227,17 @@ def test_only_transient_search_errors_are_retried():
         UnexpectedResponse(404, "Not Found", b"", Headers())
     )
     assert not is_transient_search_error(ValueError("bad query"))
+
+
+@pytest.mark.asyncio
+async def test_failed_grading_never_answers_from_unchecked_passages(
+    settings, vector_store
+):
+    # No grades scripted: both relevance checks fail (the queue is empty).
+    llm = make_llm(["Face ID setup?"], [question("Airplane Mode?")], [])
+    state = await run(build_graph(settings, llm, vector_store), "Airplane Mode?")
+
+    assert state["relevant_documents"] == []  # nothing passed on unchecked
+    assert state["retry_count"] == 1  # it rewrote and searched once more
+    assert state["refused"] is True  # then refused instead of guessing
+    assert state["sources"] == []

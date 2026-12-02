@@ -260,10 +260,12 @@ class PipelineNodes:
                 ]
             )
         except Exception:
-            # Degrade gracefully: keep all chunks and rely on the strict
-            # generation prompt, rather than failing the whole turn.
-            logger.exception("Grading failed; keeping all reranked chunks")
-            return {"relevant_documents": documents}
+            # Fail safe: if the relevance check can't run, no passage counts as
+            # checked, so none is passed on. The graph then rewrites the query
+            # and grades once more, and refuses if that fails too. An answer
+            # is never written from passages nobody checked.
+            logger.exception("Grading failed; treating no passage as relevant")
+            return {"relevant_documents": [], "grading_target": ""}
 
         ids = sorted({i for i in grades.relevant_ids if 1 <= i <= len(documents)})
         relevant = [documents[i - 1] for i in ids]
