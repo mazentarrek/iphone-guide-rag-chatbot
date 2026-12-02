@@ -43,6 +43,10 @@ docker run --rm -p 8000:8000 --env-file .env iphone-guide-rag
 ```
  
 Open **http://localhost:8000** (the app listens on **port 8000**).
+
+The build takes about 2.5 minutes without any Docker cache (measured: 148 s,
+plus downloading the Python base image on a first build), and the image is
+about 700 MB. Once the container starts, the UI is up in about 10 seconds.
  
 > **Note:** `docker run --env-file` does not strip quotes. Write values as
 > `KEY=value`, not `KEY="value"`, or the API keys will be rejected.
@@ -787,3 +791,11 @@ uv run ruff check . && uv run ruff format .
 ```
  
 Requires Python 3.13 and [uv](https://docs.astral.sh/uv/).
+
+**Dependency groups.** `pyproject.toml` separates what the running app needs
+from the rest: the `dev` group (pytest, ruff) and the `ingest` group (PyMuPDF
+and the LangChain text splitters, used only to build the index). A plain
+`uv sync` installs all of them for local work; the Docker image installs only
+the app's dependencies (`uv sync --no-default-groups`). PyMuPDF alone pulls in
+onnxruntime, networkx and its layout add-ons, so leaving the ingestion group
+out makes the image smaller and faster to build.
