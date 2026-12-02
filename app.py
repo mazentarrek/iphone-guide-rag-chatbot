@@ -49,26 +49,10 @@ except ValidationError:
     logger.warning("Tracing not configured: settings could not be loaded")
 
 PDF_ACTION = "download_pdf"
-# The "Export chat" button in the message input bar (a Chainlit command):
-# selecting it and pressing Send downloads the whole chat as a PDF.
-EXPORT_CHAT_COMMAND = "Export chat"
-EXPORT_CHAT_BUTTON = {
-    "id": EXPORT_CHAT_COMMAND,
-    "description": "Download this whole chat as a PDF",
-    "icon": "file-down",
-    "button": True,  # shown as a button in the input bar, not only in a menu
-    "persistent": False,  # deselected again after each use
-}
-# The "Test cases" button in the input bar: (re)opens the side panel listing
-# the README's test cases, each with a button that sends it into the chat.
-TEST_CASES_COMMAND = "Test cases"
-TEST_CASES_BUTTON = {
-    "id": TEST_CASES_COMMAND,
-    "description": "Show things to try, with buttons that ask them",
-    "icon": "list-checks",
-    "button": True,
-    "persistent": False,
-}
+# One-click tools in the row under the latest reply (see _show_suggestions).
+TEST_CASES_ACTION = "show_test_cases"  # opens the test cases side panel
+EXPORT_CHAT_ACTION = "export_chat"  # sends the whole chat as a PDF
+TEST_CASES_TITLE = "Test cases"
 # Generated from the README by scripts/make_test_cases_page.py (the README
 # itself is not in the Docker image); rendered by public/elements/TestCases.jsx.
 TEST_CASES_DATA = Path(__file__).parent / "public" / "test-cases.json"
@@ -153,12 +137,14 @@ async def starters(user: cl.User | None = None, language: str | None = None) -> 
 
 
 async def _show_suggestions(question: str) -> None:
-    """Show the example questions below the latest reply ("Try asking").
+    """Show the row under the latest reply: example questions and tools.
 
-    Starters only appear on the empty chat screen, so after the first message
-    these buttons keep the examples in view for the whole conversation. The
-    previous row is removed first, so only one set is ever shown, at the
-    bottom. The question just asked is left out.
+    "Try asking" buttons send an example question (the one just asked is left
+    out); then two tools, one click each: "Show test cases" opens the test
+    cases in the side panel, "Export chat (PDF)" downloads the whole chat.
+    Starters only appear on the empty chat screen, so this row keeps the
+    examples and tools in view for the whole conversation. The previous row
+    is removed first, so there is only ever one, at the bottom.
     """
     previous: cl.Message | None = cl.user_session.get(SUGGESTIONS_KEY)
     if previous is not None:
@@ -175,6 +161,20 @@ async def _show_suggestions(question: str) -> None:
             )
             for example in EXAMPLE_QUESTIONS
             if example.casefold() != asked
+        ]
+        + [
+            cl.Action(
+                name=TEST_CASES_ACTION,
+                label="Show test cases",
+                icon="list-checks",
+                payload={},
+            ),
+            cl.Action(
+                name=EXPORT_CHAT_ACTION,
+                label="Export chat (PDF)",
+                icon="file-down",
+                payload={},
+            ),
         ],
     )
     await suggestions.send()
@@ -192,15 +192,7 @@ async def ask_suggestion(action: cl.Action) -> None:
 
 @cl.on_chat_start
 async def start_chat() -> None:
-    """Set up a new chat and fail early and visibly if the index or
-    credentials are not usable.
-
-    Adds the input bar's buttons ("Test cases", "Export chat") and opens the
-    test cases in the side panel, so things to try are visible from the start
-    (the panel can be closed, and reopened with its button).
-    """
-    await cl.context.emitter.set_commands([TEST_CASES_BUTTON, EXPORT_CHAT_BUTTON])
-    await _open_test_cases()
+    """Fail early and visibly if the index or credentials are not usable."""
     try:
         await asyncio.to_thread(get_graph)
     except CollectionNotFoundError:
@@ -213,23 +205,8 @@ async def start_chat() -> None:
 
 @cl.on_message
 async def handle_message(message: cl.Message) -> None:
-    """Answer a user message, or export the chat if "Export chat" was used."""
-    command = {
-        EXPORT_CHAT_COMMAND: _export_chat,
-        TEST_CASES_COMMAND: _open_test_cases,
-    }.get(message.command or "")
-    if command is None:
-        await _answer(message)
-        return
-    if not message.content.strip():
-        # An input bar button sent with an empty box: only run the button.
-        # Remove the empty message bubble so the chat isn't cluttered.
-        await message.remove()
-        await command()
-        return
-    # A question was typed too: answer it first (so an export includes it).
+    """Answer a user message (see _answer)."""
     await _answer(message)
-    await command()
 
 
 async def _answer(message: cl.Message) -> None:
@@ -455,18 +432,20 @@ def _test_cases() -> dict | None:
         return None
 
 
-async def _open_test_cases() -> None:
+@cl.action_callback(TEST_CASES_ACTION)
+async def show_test_cases(action: cl.Action) -> None:
     """Show the test cases in the side panel (a custom element)."""
     data = _test_cases()
     if data is None:  # a missing file must never break the chat
         return
-    await cl.ElementSidebar.set_title(TEST_CASES_COMMAND)
+    await cl.ElementSidebar.set_title(TEST_CASES_TITLE)
     await cl.ElementSidebar.set_elements(
         [cl.CustomElement(name=TEST_CASES_ELEMENT, props=data)], key="test-cases"
     )
 
 
-async def _export_chat() -> None:
+@cl.action_callback(EXPORT_CHAT_ACTION)
+async def export_chat(action: cl.Action) -> None:
     """Send a PDF of every question and answer in this chat so far."""
     transcript: list[dict] = cl.user_session.get(TRANSCRIPT_KEY) or []
     if not transcript:
