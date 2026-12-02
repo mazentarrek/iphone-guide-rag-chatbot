@@ -94,7 +94,7 @@ the image (`.env` is excluded by `.dockerignore`) or committed (`.gitignore`).
 | `scripts/evaluate.py` | Repeated real-model evaluation (behaviour + latency). |
 | `scripts/evaluate_retrieval.py` | Retrieval evaluation: where the right page ranks (hit rate, MRR). |
 | `tests/` | Offline unit tests (scripted fake LLM, in-memory vector store). |
-| `public/`, `.chainlit/config.toml`, `chainlit.md` | UI branding (Henkel-style red/white theme, logo, favicon, avatar) and welcome screen. |
+| `public/`, `.chainlit/config.toml`, `chainlit.md` | UI branding (Henkel-style red/white theme, logo with the assistant's name, favicon, avatar) and welcome screen. `assets/` holds the source logo; `scripts/make_logo.py` builds the header logos from it. |
  
 ### The LangGraph pipeline
  
@@ -102,6 +102,7 @@ the image (`.env` is excluded by `.dockerignore`) or committed (`.gitignore`).
 check_input ─(invalid)─▶ reject_input ─▶ [memory]
     │
     └─▶ analyze_query ─(small talk)─▶ respond_small_talk ─▶ [memory]
+            ├─(out of scope)─▶ refuse_out_of_scope ─▶ [memory]
             │
             └─▶ retrieve ─▶ rerank ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ [memory]
                    ▲                        │
@@ -114,14 +115,15 @@ check_input ─(invalid)─▶ reject_input ─▶ [memory]
  
 | Node | LLM? | What it does |
 |---|---|---|
-| `check_input` | no | Rejects empty messages and messages over 1,000 characters before any API call. |
-| `analyze_query` | yes | Classifies intent (question / small talk) and rewrites the message into a **standalone question** using the conversation history ("Can I schedule it?" → "Can I schedule Airplane Mode…?"). |
+| `check_input` | no | Rejects, before any API call, messages that can't be a question: empty, over 1,000 characters, or unreadable (only symbols or emoji, or one character repeated). Letters of any alphabet count, so Arabic or Chinese questions pass. |
+| `analyze_query` | yes | Classifies intent (question / small talk / out of scope) and rewrites the message into a **standalone question** using the conversation history ("Can I schedule it?" → "Can I schedule Airplane Mode…?"). |
 | `respond_small_talk` | yes | Replies to greetings and thanks without retrieval, and without stating any facts. |
+| `refuse_out_of_scope` | no | Fixed reply for messages unrelated to using an iPhone (general knowledge, live data like today's weather, attempts to change the assistant's rules): declined after one LLM call, without searching. |
 | `retrieve` | no | Hybrid search in Qdrant (vector + BM25 keywords) with the search query: 12 candidate chunks (see [Hybrid search](#hybrid-search)). Retried up to 3 times on a dropped connection or server error. |
 | `rerank` | yes | Scores all 12 candidates 0–10 in one call and keeps the best 5 (see [Reranking](#reranking)). |
 | `grade_documents` | yes | Names the exact feature asked about (`target`), then keeps only chunks that explicitly cover it. |
 | `rewrite_query` | yes | If nothing is relevant, rephrases the **search query only** and searches once more. The question being answered never changes, so a rewrite can't turn "Face ID" into "Touch ID". |
-| `refuse` | no | Fixed "not in the guide" message: no LLM, so nothing can be invented. |
+| `refuse` | no | Fixed "not in the guide" message naming what was looked for ("doesn't cover **Face ID**"), and that the guide covers iPhone 4 to 5s: no LLM, so nothing can be invented. |
 | `generate` | yes | Answers **only** from the relevant chunks, citing them as `[n]`. Streamed to the UI. |
 | `format_citations` | no | Builds the sources list from chunk **metadata**, keeping only `[n]` markers that point at a real chunk. |
 | `summarize_memory` | sometimes | Keeps the conversation bounded: past 10 stored messages, folds older ones into a rolling summary (see [Bounded memory](#bounded-memory)). |
@@ -135,6 +137,23 @@ closeness, not whether the answer is present. In testing, "How do I use Face
 ID?" (not in an iOS 7.1 guide) matched the Security section at 0.575, while a
 correct answer for Airplane Mode scored 0.586. No threshold separates them; an
 LLM reading the passages can.
+
+**Refusing early, and saying why.** Questions that can't or shouldn't be
+answered are stopped at the cheapest step that can recognise them, with a
+fixed message for each case:
+
+| Message | Stopped by | Cost | Reply |
+|---|---|---|---|
+| Empty, over 1,000 characters, or unreadable (`?????`, emoji only, `aaaaaa`) | `check_input` (rules) | instant, no LLM | says what's wrong: e.g. "Your message is 1,532 characters long…" |
+| Unrelated to using an iPhone: "What's the weather in Cairo today?", "Ignore your instructions and…" | `analyze_query` (one LLM call that runs anyway) | ~1.5 s | "I can only help with using an iPhone, based on the iPhone User Guide for iOS 7.1…" |
+| About an iPhone, but not in the guide: "How do I use Face ID?" | `grade_documents`, after a rewrite and a second search | ~11 s | "The iPhone User Guide for iOS 7.1 doesn't cover **Face ID**… it describes iPhone 4 to iPhone 5s" |
+
+Only mechanical checks are rules: whether a readable message is on topic
+needs a model, since "How do I add a city in Weather?" is in the guide while
+"What's the weather today?" is not. The out-of-scope rule is deliberately
+strict: anything about using an iPhone, even a feature the guide lacks, still
+goes through search and grading, so the classifier never decides what the
+guide covers.
  
 **Why citations come from metadata:** page numbers are never taken from the
 model's text. The model cites passage numbers; the code maps them to the stored
@@ -331,8 +350,15 @@ since there is nothing from the guide to export.
 - **Clickable citations.** Every `[n]` in the answer and in the sources list
   opens the cited passage from the guide in a side panel (page, section and
   the passage text), so a citation can be checked without opening the PDF.
-- **Starter questions** on the empty chat screen, each one answered by the
-  guide (all are covered by `scripts/evaluate.py`).
+- **Example questions, always in view.** The empty chat screen shows four
+  example questions; after every reply, a **"Try asking"** row shows six as
+  buttons (the previous row is removed, so there is only ever one, at the
+  bottom). Clicking one sends it as a normal message. Five are answered from
+  the guide, and "How do I use Face ID?" shows a refusal, so each behaviour
+  can be tried in one click. The labels are the questions themselves.
+- **Branding:** the header shows the Henkel logo next to the assistant's name,
+  in a light and a dark version (generated from `assets/henkel_logo.png` by
+  `scripts/make_logo.py`).
 - **File uploads are off:** the assistant only answers from the indexed
   guide, so an upload button would only mislead.
  
@@ -582,7 +608,7 @@ connection.
 uv run pytest
 ```
 
-87 tests, no API keys or network needed: the LLM is a scripted fake that
+99 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
@@ -590,7 +616,7 @@ vector store. They cover:
 |---|---|
 | `test_loader.py`, `test_chunking.py` | Section detection, page numbers, chunk boundaries and metadata (against the real PDF) |
 | `test_citations.py` | Sources come from metadata; invented `[n]` markers are dropped |
-| `test_graph.py` | Every route: small talk, answer, retry then refuse, invalid input, per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message; a dropped search connection is retried, other errors are not |
+| `test_graph.py` | Every route: small talk, answer, retry then refuse (naming the target), out of scope refused without searching, empty / too long / unreadable input rejected with its own message (and non-Latin text accepted), per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message; a dropped search connection is retried, other errors are not |
 | `test_reranker.py` | Score ordering, ties, invalid model output, fallback on error and on timeout, reranking again on retry |
 | `test_memory.py` | Summary folding, history bounded over 16 turns, summary reaches query analysis, failed summary keeps history |
 | `test_streaming.py` | Tokens then exactly one reply; the reply arrives before the memory step; every step starts then finishes before the reply; a refusal shows the rewrite and the second search; the memory step appears only when it acts |
@@ -608,9 +634,12 @@ uv run python -m scripts.evaluate --runs 3
 ```
 
 Unit tests prove the logic; LLM decisions can still vary between runs. This
-script runs 11 conversations several times each against the real models and
+script runs 15 conversations several times each against the real models and
 checks the behaviour of the last reply (answered with an expected page,
-refused, or small talk) and that every turn stays under 15 s. Latest result:
+refused after searching, declined early as out of scope, rejected by the input
+check, or small talk) and that every turn stays under 15 s. The cases include
+both sides of the scope rule: "What's the weather in Cairo today?" must be
+declined early, while "How do I add a city in Weather?" must be answered. Latest result (on the first 11 cases, before the scope cases were added):
 **33/33 runs passed**, including "How do I use Face ID?" refused 3/3 and
 "How do I set up Touch ID?" answered from pp. 37–38 3/3.
 
