@@ -64,6 +64,12 @@ class Settings(BaseSettings):
     # A rerank call normally takes 1-2 s. If the API is slow, give up and keep
     # the vector search order rather than risk the 15 s response budget.
     rerank_timeout_seconds: float = 5.0
+    # The second search (after a query rewrite) runs only when the first found
+    # nothing relevant, and usually ends in a refusal for a feature the guide
+    # doesn't cover. Skipping the rerank there saves ~2 s on the slowest path;
+    # the grader still checks every passage, so nothing unsupported can be
+    # answered. The cost is a rare false refusal, never a wrong answer.
+    rerank_on_retry: bool = False
 
     # --- Memory ---
     # When the stored conversation grows past `memory_max_messages`, all but

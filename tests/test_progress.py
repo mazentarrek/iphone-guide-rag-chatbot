@@ -80,3 +80,10 @@ def test_out_of_scope_is_described_as_declined_without_search():
     assert describe_step("refuse_out_of_scope", {}, {}).startswith(
         "Declined without searching"
     )
+
+
+def test_skipped_rerank_on_the_second_search_says_why():
+    text = describe_step(
+        "rerank", {"reranked_documents": [AIRPLANE]}, {"retry_count": 1}
+    )
+    assert text.startswith("Second search: kept the search order to save time")

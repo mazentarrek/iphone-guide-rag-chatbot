@@ -207,6 +207,11 @@ class PipelineNodes:
         top_n = self._settings.rerank_top_n
         if self._reranker is None or not documents:
             return {"reranked_documents": documents[:top_n]}
+        if state.get("retry_count", 0) > 0 and not self._settings.rerank_on_retry:
+            # Second search after a rewrite: keep the search order (see the
+            # rerank_on_retry setting for the trade-off).
+            logger.info("Second search: reranking skipped, keeping the search order")
+            return {"reranked_documents": documents[:top_n]}
         try:
             # wait_for cancels the call (and its HTTP request) on timeout.
             reranked = await asyncio.wait_for(

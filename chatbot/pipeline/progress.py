@@ -79,6 +79,11 @@ def _search(update: dict, turn: dict) -> str:
 def _rerank(update: dict, turn: dict) -> str:
     kept = update.get("reranked_documents", [])
     if not kept or "rerank_score" not in kept[0].metadata:
+        if turn.get("retry_count"):
+            return (
+                f"Second search: kept the search order to save time; top "
+                f"{len(kept)} passed to the relevance check."
+            )
         return f"Kept the search order (reranking skipped); top {len(kept)} kept."
     lines = [f"Scored all candidates 0–10 and kept the best {len(kept)}:"]
     lines += [f"- **{d.metadata['rerank_score']}** · {_location(d)}" for d in kept]

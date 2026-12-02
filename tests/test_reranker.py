@@ -139,7 +139,24 @@ async def test_failing_reranker_falls_back_to_vector_order(settings, vector_stor
 
 
 @pytest.mark.asyncio
-async def test_retry_reranks_the_new_candidates(settings, vector_store):
+async def test_second_search_skips_reranking_by_default(settings, vector_store):
+    reranker = ReversingReranker()
+    llm = make_llm(
+        ["Face ID setup?"], [question("How do I use Face ID?")], [grades(), grades()]
+    )
+    graph = build_graph(settings, llm, vector_store, reranker=reranker)
+
+    state = await run(graph, "How do I use Face ID?")
+
+    assert reranker.calls == 1  # first search only, not after the rewrite
+    # The grader still saw passages from the second search, in search order.
+    top_n = settings.rerank_top_n
+    assert state["reranked_documents"] == state["documents"][:top_n]
+
+
+@pytest.mark.asyncio
+async def test_retry_reranks_again_when_enabled(settings, vector_store):
+    settings = settings.model_copy(update={"rerank_on_retry": True})
     reranker = ReversingReranker()
     llm = make_llm(
         ["Face ID setup?"], [question("How do I use Face ID?")], [grades(), grades()]
