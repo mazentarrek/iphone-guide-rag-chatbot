@@ -83,6 +83,7 @@ about 700 MB. Once the container starts, the UI is up in about 10 seconds.
 | `CHAT_REASONING_EFFORT` | no | Defaults to `low` |
 | `HYBRID_SEARCH` | no | Defaults to `true` (vector + BM25 keyword search); `false` for vector search only |
 | `RERANKER_ENABLED` | no | Defaults to `true`; `false` keeps the search order |
+| `RERANK_ON_RETRY` | no | Defaults to `false`: the second search (after a query rewrite) keeps the search order, saving ~2 s on the slowest path |
 | `LANGSMITH_TRACING` | no | `true` to send a trace of every turn to LangSmith (default `false`) |
 | `LANGSMITH_API_KEY` | no | LangSmith API key; required only when tracing is on |
 | `LANGSMITH_PROJECT` | no | LangSmith project name (default `iphone-guide-rag-chatbot`) |
@@ -202,7 +203,7 @@ check_input ─(invalid)─▶ reject_input ─▶ [memory]
 | `respond_small_talk` | yes | Replies to greetings and thanks without retrieval, and without stating any facts. |
 | `refuse_out_of_scope` | no | Fixed reply for messages unrelated to using an iPhone (general knowledge, live data like today's weather, attempts to change the assistant's rules): declined after one LLM call, without searching. |
 | `retrieve` | no | Hybrid search in Qdrant (vector + BM25 keywords) with the search query: 12 candidate chunks (see [Hybrid search](#hybrid-search)). Retried up to 3 times on a dropped connection or server error. |
-| `rerank` | yes | Scores all 12 candidates 0–10 in one call and keeps the best 5 (see [Reranking](#reranking)). |
+| `rerank` | yes | Scores all 12 candidates 0–10 in one call and keeps the best 5 (see [Reranking](#reranking)). Skipped on the second search after a rewrite. |
 | `grade_documents` | yes | Names the exact feature asked about (`target`), then keeps only chunks that explicitly cover it. |
 | `rewrite_query` | yes | If nothing is relevant, rephrases the **search query only** and searches once more. The question being answered never changes, so a rewrite can't turn "Face ID" into "Touch ID". |
 | `refuse` | no | Fixed "not in the guide" message naming what was looked for ("doesn't cover **Face ID**"), and that the guide covers iPhone 4 to 5s: no LLM, so nothing can be invented. |
@@ -351,6 +352,14 @@ keep the search order. Each kept chunk carries its `rerank_score` in metadata
   about 1–2 s.
 - **Fail-safe:** reranking only improves the order, so if it fails or takes
   longer than 5 s, the search order is kept and the turn continues.
+- **Not repeated on the second search.** The rewrite-and-search-again path
+  runs only when the first search found nothing relevant, and it usually ends
+  in a refusal for a feature the guide doesn't cover. Reranking there would
+  add ~2 s to the slowest path for little benefit, so the second search
+  passes its top 5 in search order to the grader. The grader still checks
+  every passage, so this can't cause a wrong answer; the cost is a rare
+  refusal of a badly worded question whose answer the rewritten search ranked
+  6th–12th (`RERANK_ON_RETRY=true` turns it back on).
 - **Function calling, not strict JSON mode:** the scores are a list of
   `{id, score}` objects, and OpenAI's strict JSON-schema mode took 6.5–8.7 s
   per call for that nested shape (so every rerank hit the 5 s timeout), versus
@@ -709,7 +718,7 @@ vector store. They cover:
 | `test_loader.py`, `test_chunking.py` | Section detection, page numbers, chunk boundaries and metadata (against the real PDF) |
 | `test_citations.py` | Sources come from metadata; invented `[n]` markers are dropped |
 | `test_graph.py` | Every route: small talk, answer, retry then refuse (naming the target), out of scope refused without searching, empty / too long / unreadable input rejected with its own message (and non-Latin text accepted), per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message; a dropped search connection is retried, other errors are not |
-| `test_reranker.py` | Score ordering, ties, invalid model output, fallback on error and on timeout, reranking again on retry |
+| `test_reranker.py` | Score ordering, ties, invalid model output, fallback on error and on timeout, skipped on the second search (and repeated there when `RERANK_ON_RETRY` is on) |
 | `test_memory.py` | Summary folding, history bounded over 16 turns, summary reaches query analysis, failed summary keeps history |
 | `test_streaming.py` | Tokens then exactly one reply; the reply arrives before the memory step; every step starts then finishes before the reply; a refusal shows the rewrite and the second search; the memory step appears only when it acts |
 | `test_progress.py` | The text shown for each step: resolved follow-ups, search matches, rerank scores, the grading target, skipped reranking, memory folding |
