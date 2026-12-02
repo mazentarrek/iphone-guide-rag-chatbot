@@ -21,10 +21,12 @@ Built with **LangGraph** (pipeline), **LangChain** (models, vector store),
 | **Models** | `gpt-6-luna` (chat) and `text-embedding-3-small` (embeddings), both OpenAI | [Model choices](#model-choices) |
 | **Bonuses** | Hybrid search, reranking, small talk, grounding check, LangSmith tracing, 115 unit tests, bounded memory, PDF download, live pipeline steps in the UI | [Bonus features](#bonus-features) |
 
-**Measured:** 33/33 real-model evaluation runs pass (answers cite the
-expected page, out-of-scope questions are refused, small talk stays small
-talk); the right page reaches the model for 31/31 retrieval test questions;
-median turn 8.6 s, all under 15 s. See [Performance](#performance) and
+**Measured:** 58/58 real-model evaluation runs pass, across 20 cases built
+from the rubric (answers cite the expected page, follow-ups and a 16-question
+session resolve correctly, out-of-scope questions and bad input are refused,
+small talk stays small talk); the grounding check found all 25 answers it
+checked fully supported; the right page reaches the model for 31/31 retrieval
+test questions; median reply 6.3 s, all under 11 s. See [Performance](#performance) and
 [Testing](#testing). To check it yourself, see [What to try](#what-to-try-test-cases).
  
 ---
@@ -147,8 +149,8 @@ the header opens it as a page in a new tab.
 | Click **Export chat (PDF)** under the latest reply | One PDF with every question and answer of the chat so far, numbered, each with its sources |
 | Click a **Try asking** button under any reply | That question is sent, as if typed |
 
-Typical times: about 2 s for small talk and declined questions, 7–10 s for
-answers (the answer starts streaming earlier), 11–13 s when a question is
+Typical times: about 1–2 s for small talk and declined questions, 6–8 s for
+answers (the answer starts streaming earlier), 8–10 s when a question is
 searched twice before being refused. Most rows are also checked
 automatically: answers, pronoun follow-ups, refusals, small talk and input
 checks by `scripts/evaluate.py`, and the pages found for questions like
@@ -747,20 +749,23 @@ runs.
  
 ## Performance
  
-Measured locally with `scripts/evaluate.py` (11 cases × 3 runs, real models):
+Measured locally with `scripts/evaluate.py` (20 cases, 58 runs, real
+models), as the time until the reply is ready:
 
 | Path | Typical | Slowest seen |
 |---|---|---|
-| Small talk | ~2–3 s | 3.8 s |
-| Answered question (first tokens appear earlier, since the answer is streamed) | ~7–10 s | 11.7 s |
-| Not in the guide (rewrite → second search → refusal) | ~11–13 s | 13.6 s |
+| Rejected input (empty, too long, unreadable) | instant | 0.0 s |
+| Out of scope (declined after the analysis, no search) | ~1–1.5 s | 1.5 s |
+| Small talk | ~2 s | 2.4 s |
+| Answered question (first tokens appear earlier, since the answer is streamed) | ~6–8 s | 10.7 s (a long "elaborate" answer) |
+| Not in the guide (rewrite → second search → refusal) | ~8–9 s | 9.3 s |
 
-All turns stayed under the 15-second budget (median 8.6 s). A refusal is the
-slowest path because it makes six LLM calls in a row (analysis, then reranking
-and grading twice, with a rewrite between), so a single slow API response
-weighs most there. A question makes
-four LLM calls (analysis, reranking, grading, answer), plus a summary call
-every fourth turn, which runs after the reply has been sent.
+Every reply was ready within the 15-second budget (median 6.3 s, slowest
+10.7 s). An answer makes four LLM calls before the reply (analysis, reranking,
+grading, answer); the grounding check and, every fourth turn, the memory
+summary run after the reply has been sent, so they add no waiting time. A
+refusal makes five (analysis, then reranking and grading, a rewrite, and
+grading again; the second search keeps the search order).
 
 **Guarding the worst case.** A normal LLM call takes 1–3 s, but over an
 unstable connection a request can hang with no response. Each call therefore
@@ -820,9 +825,14 @@ long input, a 16-question session whose last question refers back to the
 first (which by then only survives in the memory summary), and both sides of
 the scope rule ("What's the weather in Cairo today?" must be declined early,
 while "How do I add a city in Weather?" must be answered). It also reports
-how many answers the grounding check found fully supported. Latest result (on the first 11 cases, before the scope cases were added):
-**33/33 runs passed**, including "How do I use Face ID?" refused 3/3 and
-"How do I set up Touch ID?" answered from pp. 37–38 3/3.
+how many answers the grounding check found fully supported. Latest result:
+**58/58 runs passed** (median reply 6.3 s, slowest 10.7 s), including "How do
+I use Face ID?" refused 3/3, "Can you elaborate on that?" answered from
+pp. 37–38 3/3, the 16-question session's last question resolved to Do Not
+Disturb from the memory summary, and the weather forecast and prompt
+injection declined early 3/3 while "How do I add a city in Weather?" was
+answered 3/3. The grounding check found all 25 answers it checked fully
+supported, with none flagged.
 
 ### Retrieval evaluation
 
