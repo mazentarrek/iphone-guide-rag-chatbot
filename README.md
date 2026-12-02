@@ -19,7 +19,7 @@ Built with **LangGraph** (pipeline), **LangChain** (models, vector store),
 | **Follow-ups** | Each message is rewritten into a standalone question from the history ("Can I schedule it?" → "Can I schedule Do Not Disturb?"); memory is bounded by a rolling summary | [Bounded memory](#bounded-memory) |
 | **Chunking** | One chunk per section of the guide (sections found from font sizes), up to 1,500 characters, long sections split by paragraph with overlap, heading path prepended | [Ingestion and chunking](#ingestion-and-chunking-decisions) |
 | **Models** | `gpt-6-luna` (chat) and `text-embedding-3-small` (embeddings), both OpenAI | [Model choices](#model-choices) |
-| **Bonuses** | Hybrid search, reranking, small talk, LangSmith tracing, 87 unit tests, bounded memory, PDF download, live pipeline steps in the UI | [Bonus features](#bonus-features) |
+| **Bonuses** | Hybrid search, reranking, small talk, LangSmith tracing, 104 unit tests, bounded memory, PDF download, live pipeline steps in the UI | [Bonus features](#bonus-features) |
 
 **Measured:** 33/33 real-model evaluation runs pass (answers cite the
 expected page, out-of-scope questions are refused, small talk stays small
@@ -139,7 +139,8 @@ read the cited passage. Pages refer to the PDF in `data/`.
 |---|---|
 | Ask 15 or more questions in one chat | Answers stay correct; every few turns a **conversation memory** step shows older messages folded into a summary |
 | Click `[1]` in an answer | The cited passage opens in a side panel |
-| Click **Download as PDF** under an answer | A PDF with the question, the answer and its sources |
+| Click **Download answer as PDF** under an answer | A PDF with the question, the answer and its sources |
+| Click **Download this chat as PDF** in the row under the latest reply | One PDF with every question and answer of the chat so far, numbered, each with its sources |
 | Click a **Try asking** button under any reply | That question is sent, as if typed |
 
 Typical times: about 2 s for small talk and declined questions, 7–10 s for
@@ -421,11 +422,18 @@ about" still resolves after many turns.
 
 ### PDF download
 
-Every answer that has sources gets a **Download as PDF** button. The PDF
-(ReportLab) contains the question, how the assistant interpreted it (for
+Every answer that has sources gets a **Download answer as PDF** button. The
+PDF (ReportLab) contains the question, how the assistant interpreted it (for
 follow-ups like "Can I schedule it?"), the answer with its lists and bold
 text, and the cited pages and sections. Small talk and refusals get no button,
 since there is nothing from the guide to export.
+
+**Download this chat as PDF**, in the row under the latest reply, exports the
+whole conversation: every question and reply in order, numbered, each with
+its interpretation and sources, in the same layout. The app keeps a
+transcript per chat for this, separately from the graph's memory, because the
+memory folds old messages into a summary while the export should contain
+every exchange in full.
 
 ### Chat interface
 
@@ -451,8 +459,9 @@ since there is nothing from the guide to export.
   a node starts, `"updates"` what it returned); `chatbot/pipeline/progress.py`
   turns each update into the text, and `app.py` shows it with Chainlit steps.
 - **Clickable citations.** Every `[n]` in the answer and in the sources list
-  opens the cited passage from the guide in a side panel (page, section and
-  the passage text), so a citation can be checked without opening the PDF.
+  opens the cited passage in a side panel titled **"Source: iPhone User Guide
+  (iOS 7.1)"**, with its page and section and the exact text as a quote, so a
+  citation can be checked without opening the PDF.
 - **Example questions, always in view.** The empty chat screen shows four
   example questions; after every reply, a **"Try asking"** row shows six as
   buttons (the previous row is removed, so there is only ever one, at the
@@ -712,21 +721,21 @@ connection.
 uv run pytest
 ```
 
-99 tests, no API keys or network needed: the LLM is a scripted fake that
+104 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
 | File | What it checks |
 |---|---|
 | `test_loader.py`, `test_chunking.py` | Section detection, page numbers, chunk boundaries and metadata (against the real PDF) |
-| `test_citations.py` | Sources come from metadata; invented `[n]` markers are dropped |
+| `test_citations.py` | Sources come from metadata; invented `[n]` markers are dropped; the passage panel is titled as a source and quotes every line |
 | `test_graph.py` | Every route: small talk, answer, retry then refuse (naming the target), out of scope refused without searching, empty / too long / unreadable input rejected with its own message (and non-Latin text accepted), per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message; a dropped search connection is retried, other errors are not |
 | `test_reranker.py` | Score ordering, ties, invalid model output, fallback on error and on timeout, skipped on the second search (and repeated there when `RERANK_ON_RETRY` is on) |
 | `test_memory.py` | Summary folding, history bounded over 16 turns, summary reaches query analysis, failed summary keeps history |
 | `test_streaming.py` | Tokens then exactly one reply; the reply arrives before the memory step; every step starts then finishes before the reply; a refusal shows the rewrite and the second search; the memory step appears only when it acts |
 | `test_progress.py` | The text shown for each step: resolved follow-ups, search matches, rerank scores, the grading target, skipped reranking, memory folding |
 | `test_tracing.py` | Tracing off by default, on with a key, off without one; run name and session metadata |
-| `test_export.py` | PDF content and order, lists and bold, characters the PDF font can't draw |
+| `test_export.py` | Answer and whole-chat PDFs: content and order, numbered turns with their sources, lists and bold, characters the PDF font can't draw |
 | `test_models.py` | The warning filter matches only the intended warning |
 | `test_evaluate_retrieval.py` | The retrieval metrics: ranks, hit rates and MRR |
 | `test_sparse.py` | BM25 tokenizing and weights; indexing and hybrid search end to end on Qdrant in local mode; a clear error if the index has no keyword vectors |
