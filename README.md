@@ -152,7 +152,7 @@ checks by `scripts/evaluate.py`, and the pages found for questions like
 | `scripts/evaluate.py` | Repeated real-model evaluation (behaviour + latency). |
 | `scripts/evaluate_retrieval.py` | Retrieval evaluation: where the right page ranks (hit rate, MRR). |
 | `tests/` | Offline unit tests (scripted fake LLM, in-memory vector store). |
-| `public/`, `.chainlit/config.toml`, `chainlit.md` | UI branding (Henkel-style red/white theme, logo with the assistant's name, its size in `custom.css`, favicon, avatar) and welcome screen. `assets/` holds the source logo; `scripts/make_logo.py` builds the header logos from it. |
+| `public/`, `.chainlit/config.toml`, `chainlit.md` | UI branding (Henkel-style red/white theme, logo with the assistant's name, its size in `custom.css`, favicon, avatar) and welcome screen. `assets/` holds the source logo; `scripts/make_logo.py` builds the start-screen logos from it. |
  
 ### The LangGraph pipeline
  
@@ -778,7 +778,3 @@ uv run ruff check . && uv run ruff format .
 ```
  
 Requires Python 3.13 and [uv](https://docs.astral.sh/uv/).
- 
----
-
-<sub>Demo built for the Henkel GenAI Solutions assessment. Not an official Henkel product. Henkel and the Henkel logo are trademarks of Henkel AG &amp; Co. KGaA, used here only to style the demo UI.</sub>
