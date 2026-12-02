@@ -30,6 +30,3 @@ I say so instead of guessing:
 
 These and more are also shown as buttons under every reply.
 
----
-
-<sub>Demo built for the Henkel GenAI Solutions assessment. Not an official Henkel product. Henkel and the Henkel logo are trademarks of Henkel AG & Co. KGaA.</sub>
