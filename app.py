@@ -20,6 +20,7 @@ from chainlit.utils import utc_now
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
 
+from chatbot.errors import user_message_for
 from chatbot.export import build_answer_pdf, build_chat_pdf
 from chatbot.pipeline.citations import (
     citation_label,
@@ -205,9 +206,11 @@ async def start_chat() -> None:
     except CollectionNotFoundError:
         logger.exception("Vector collection missing")
         await cl.Message(content=MISSING_INDEX_MESSAGE).send()
-    except Exception:
+    except Exception as error:
         logger.exception("Failed to build the RAG graph")
-        await cl.Message(content=STARTUP_ERROR_MESSAGE).send()
+        # A rejected key or an unreachable service gets a message saying what
+        # to fix; anything else the generic startup message.
+        await cl.Message(content=user_message_for(error, STARTUP_ERROR_MESSAGE)).send()
 
 
 @cl.on_message
@@ -247,11 +250,13 @@ async def _answer(message: cl.Message) -> None:
                 await _finish_reply(reply, message.content, event)
                 sent = True
                 logger.info("Reply ready in %.1fs", time.perf_counter() - started)
-    except Exception:
+    except Exception as error:
         logger.exception("Turn failed")
         await steps.fail_open_steps()
         if not sent:
-            await cl.Message(content=TURN_ERROR_MESSAGE).send()
+            # e.g. "The AI service is receiving too many requests…" for a rate
+            # limit; the generic message for anything not recognised.
+            await cl.Message(content=user_message_for(error, TURN_ERROR_MESSAGE)).send()
         return
 
     if not sent:  # every graph path ends in a reply node, so this is a bug
