@@ -52,7 +52,7 @@ def main() -> None:
     )
     index_chunks(
         chunks,
-        client=get_qdrant_client(settings),
+        client=get_qdrant_client(settings, settings.qdrant_ingest_timeout_seconds),
         embeddings=get_embeddings(settings),
         collection_name=settings.collection_name,
         batch_size=settings.embedding_batch_size,

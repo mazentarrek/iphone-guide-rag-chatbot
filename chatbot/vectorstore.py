@@ -15,13 +15,21 @@ class CollectionNotFoundError(RuntimeError):
     """Raised when the collection for the configured embedding model is missing."""
 
 
-def get_qdrant_client(settings: Settings | None = None) -> QdrantClient:
-    """Create a client for the Qdrant Cloud cluster in the settings."""
+def get_qdrant_client(
+    settings: Settings | None = None, timeout: int | None = None
+) -> QdrantClient:
+    """Create a client for the Qdrant Cloud cluster in the settings.
+
+    Args:
+        settings: App settings. Defaults to the cached global settings.
+        timeout: Seconds to wait for a response. Defaults to the short
+            search timeout; ingestion passes its longer upload timeout.
+    """
     settings = settings or get_settings()
     return QdrantClient(
         url=settings.qdrant_url,
         api_key=settings.qdrant_api_key.get_secret_value(),
-        timeout=settings.qdrant_timeout_seconds,
+        timeout=timeout or settings.qdrant_timeout_seconds,
         check_compatibility=False,
     )
 
