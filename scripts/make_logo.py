@@ -1,9 +1,11 @@
-"""Build the header logos: the Henkel logo next to the assistant's name.
+"""Build the start-screen logos: the Henkel logo above the assistant's name.
 
-Chainlit shows `public/logo_light.png` / `public/logo_dark.png` in the header
-and on the start screen. A logo alone doesn't say what the app is, so these
-images add the name, in dark text for the light theme and white text for the
-dark theme. Run once after changing the name or the source logo:
+Chainlit shows `public/logo_light.png` / `public/logo_dark.png` at the top of
+the empty chat screen, at a fixed width (widened to 300 px in
+`public/custom.css`). A logo alone doesn't say what the app is, so these
+images add the name below it, in dark text for the light theme and white text
+for the dark theme. Stacking them keeps the image narrow, so both stay large
+at that width (side by side, the name would shrink to a few pixels).
 
     uv run python -m scripts.make_logo
 
@@ -23,20 +25,16 @@ OUTPUT_DIR = Path("public")
 NAME = "iPhone Guide Assistant"
 DEFAULT_FONT = Path("C:/Windows/Fonts/segoeuib.ttf")
 
-HEIGHT = 200  # px; Chainlit scales the image down to the header height
-LOGO_HEIGHT = 160
-FONT_SIZE = 84
-GAP = 40  # between logo, divider and text
-DIVIDER = (2, 120)  # width, height
-# Text colours per theme, matching the theme's foreground (public/theme.json).
-THEMES = {
-    "light": {"text": (23, 23, 23, 255), "divider": (212, 212, 212, 255)},
-    "dark": {"text": (255, 255, 255, 255), "divider": (82, 82, 82, 255)},
-}
+LOGO_HEIGHT = 300  # px, at source resolution; the browser scales it down
+FONT_SIZE = 96
+GAP = 44  # between the logo and the name
+PADDING = 8  # around the whole image, so nothing touches the edge
+# Text colour per theme, matching the theme's foreground (public/theme.json).
+TEXT_COLOURS = {"light": (23, 23, 23, 255), "dark": (255, 255, 255, 255)}
 
 
 def build(theme: str, font: ImageFont.FreeTypeFont) -> Image.Image:
-    """Henkel logo | divider | name, on a transparent background."""
+    """Henkel logo, centred above the name, on a transparent background."""
     logo = Image.open(SOURCE_LOGO).convert("RGBA")
     logo = logo.crop(logo.getbbox())  # drop the transparent margin
     logo = logo.resize(
@@ -45,26 +43,22 @@ def build(theme: str, font: ImageFont.FreeTypeFont) -> Image.Image:
     left, top, right, bottom = font.getbbox(NAME)
     text_width, text_height = right - left, bottom - top
 
-    width = logo.width + GAP + DIVIDER[0] + GAP + text_width
-    image = Image.new("RGBA", (width, HEIGHT), (0, 0, 0, 0))
-    image.alpha_composite(logo, (0, (HEIGHT - LOGO_HEIGHT) // 2))
+    width = max(logo.width, text_width) + 2 * PADDING
+    height = LOGO_HEIGHT + GAP + text_height + 2 * PADDING
+    image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    image.alpha_composite(logo, ((width - logo.width) // 2, PADDING))
 
-    draw = ImageDraw.Draw(image)
-    divider_x = logo.width + GAP
-    divider_y = (HEIGHT - DIVIDER[1]) // 2
-    draw.rectangle(
-        (divider_x, divider_y, divider_x + DIVIDER[0] - 1, divider_y + DIVIDER[1]),
-        fill=THEMES[theme]["divider"],
+    text_x = (width - text_width) // 2 - left
+    text_y = PADDING + LOGO_HEIGHT + GAP - top
+    ImageDraw.Draw(image).text(
+        (text_x, text_y), NAME, font=font, fill=TEXT_COLOURS[theme]
     )
-    text_x = divider_x + DIVIDER[0] + GAP - left
-    text_y = (HEIGHT - text_height) // 2 - top
-    draw.text((text_x, text_y), NAME, font=font, fill=THEMES[theme]["text"])
     return image
 
 
 def main(font_path: Path) -> None:
     font = ImageFont.truetype(str(font_path), FONT_SIZE)
-    for theme in THEMES:
+    for theme in TEXT_COLOURS:
         path = OUTPUT_DIR / f"logo_{theme}.png"
         image = build(theme, font)
         image.save(path, optimize=True)

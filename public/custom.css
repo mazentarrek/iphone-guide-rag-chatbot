@@ -1,0 +1,9 @@
+/* Loaded by Chainlit (.chainlit/config.toml: custom_css).
+   Chainlit draws the logo at a fixed 200 px width; the logo image carries the
+   assistant's name under the Henkel logo, so it is shown larger to keep the
+   name readable. max-width keeps it inside narrow (mobile) screens. */
+img.logo {
+  width: 300px !important;
+  max-width: 85vw;
+  height: auto;
+}
