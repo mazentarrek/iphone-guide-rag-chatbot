@@ -199,11 +199,16 @@ def _story(
     )
 
 
+def _turn_count(turns: int) -> str:
+    """'1 question and answer' / '3 questions and answers'."""
+    return "1 question and answer" if turns == 1 else f"{turns} questions and answers"
+
+
 def _chat_story(turns: list[dict]) -> list:
     """The whole-chat document: every question and answer, in order."""
     styles = _styles()
     story = _header(f"Conversation about the {GUIDE_NAME}", styles)
-    story.append(Paragraph(f"{len(turns)} questions and answers", styles["meta"]))
+    story.append(Paragraph(_turn_count(len(turns)), styles["meta"]))
     for number, turn in enumerate(turns, start=1):
         if number > 1:
             story.append(

@@ -47,7 +47,16 @@ except ValidationError:
     logger.warning("Tracing not configured: settings could not be loaded")
 
 PDF_ACTION = "download_pdf"
-CHAT_PDF_ACTION = "download_chat_pdf"
+# The "Export chat" button in the message input bar (a Chainlit command):
+# selecting it and pressing Send downloads the whole chat as a PDF.
+EXPORT_CHAT_COMMAND = "Export chat"
+EXPORT_CHAT_BUTTON = {
+    "id": EXPORT_CHAT_COMMAND,
+    "description": "Download this whole chat as a PDF",
+    "icon": "file-down",
+    "button": True,  # shown as a button in the input bar, not only in a menu
+    "persistent": False,  # deselected again after each use
+}
 PDF_ERROR_MESSAGE = "Sorry, the PDF could not be created. Please try again."
 TRANSCRIPT_KEY = "transcript"  # user_session key: this chat's exchanges, in order
 
@@ -150,14 +159,6 @@ async def _show_suggestions(question: str) -> None:
             )
             for example in EXAMPLE_QUESTIONS
             if example.casefold() != asked
-        ]
-        + [
-            cl.Action(
-                name=CHAT_PDF_ACTION,
-                label="Download this chat as PDF",
-                icon="file-down",
-                payload={},
-            )
         ],
     )
     await suggestions.send()
@@ -175,7 +176,9 @@ async def ask_suggestion(action: cl.Action) -> None:
 
 @cl.on_chat_start
 async def start_chat() -> None:
-    """Fail early and visibly if the index or credentials are not usable."""
+    """Add the input bar's "Export chat" button, and fail early and visibly if
+    the index or credentials are not usable."""
+    await cl.context.emitter.set_commands([EXPORT_CHAT_BUTTON])
     try:
         await asyncio.to_thread(get_graph)
     except CollectionNotFoundError:
@@ -188,6 +191,23 @@ async def start_chat() -> None:
 
 @cl.on_message
 async def handle_message(message: cl.Message) -> None:
+    """Answer a user message, or export the chat if "Export chat" was used."""
+    if message.command == EXPORT_CHAT_COMMAND:
+        if not message.content.strip():
+            # Sent with an empty box: only an export. Remove the empty
+            # message bubble so the chat shows just the PDF.
+            await message.remove()
+            await _export_chat()
+            return
+        # A question was typed too: answer it first, then export, so the
+        # PDF includes it.
+        await _answer(message)
+        await _export_chat()
+        return
+    await _answer(message)
+
+
+async def _answer(message: cl.Message) -> None:
     """Run the graph for one user message, streaming the answer as it is written.
 
     The reply (with its sources) is sent as soon as the graph produces it; the
@@ -400,9 +420,8 @@ async def download_pdf(action: cl.Action) -> None:
     )
 
 
-@cl.action_callback(CHAT_PDF_ACTION)
-async def download_chat_pdf(action: cl.Action) -> None:
-    """Build a PDF of every question and answer in this chat so far."""
+async def _export_chat() -> None:
+    """Send a PDF of every question and answer in this chat so far."""
     transcript: list[dict] = cl.user_session.get(TRANSCRIPT_KEY) or []
     if not transcript:
         await cl.Message(content="There is nothing in this chat to export yet.").send()
@@ -410,8 +429,13 @@ async def download_chat_pdf(action: cl.Action) -> None:
     await _send_pdf(
         lambda: build_chat_pdf(transcript),
         filename="iphone-guide-chat.pdf",
-        intro=f"Here is the whole chat ({len(transcript)} questions) as a PDF:",
+        intro=f"Here is the whole chat ({_count(len(transcript))}) as a PDF:",
     )
+
+
+def _count(questions: int) -> str:
+    """'1 question' / '3 questions'."""
+    return f"{questions} question{'' if questions == 1 else 's'}"
 
 
 async def _send_pdf(build: Callable[[], bytes], filename: str, intro: str) -> None:
