@@ -8,10 +8,12 @@ in `chatbot.pipeline`.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Callable
 from functools import lru_cache
+from pathlib import Path
 
 import chainlit as cl
 from chainlit.utils import utc_now
@@ -57,6 +59,20 @@ EXPORT_CHAT_BUTTON = {
     "button": True,  # shown as a button in the input bar, not only in a menu
     "persistent": False,  # deselected again after each use
 }
+# The "Test cases" button in the input bar: (re)opens the side panel listing
+# the README's test cases, each with a button that sends it into the chat.
+TEST_CASES_COMMAND = "Test cases"
+TEST_CASES_BUTTON = {
+    "id": TEST_CASES_COMMAND,
+    "description": "Show things to try, with buttons that ask them",
+    "icon": "list-checks",
+    "button": True,
+    "persistent": False,
+}
+# Generated from the README by scripts/make_test_cases_page.py (the README
+# itself is not in the Docker image); rendered by public/elements/TestCases.jsx.
+TEST_CASES_DATA = Path(__file__).parent / "public" / "test-cases.json"
+TEST_CASES_ELEMENT = "TestCases"
 PDF_ERROR_MESSAGE = "Sorry, the PDF could not be created. Please try again."
 TRANSCRIPT_KEY = "transcript"  # user_session key: this chat's exchanges, in order
 
@@ -176,9 +192,15 @@ async def ask_suggestion(action: cl.Action) -> None:
 
 @cl.on_chat_start
 async def start_chat() -> None:
-    """Add the input bar's "Export chat" button, and fail early and visibly if
-    the index or credentials are not usable."""
-    await cl.context.emitter.set_commands([EXPORT_CHAT_BUTTON])
+    """Set up a new chat and fail early and visibly if the index or
+    credentials are not usable.
+
+    Adds the input bar's buttons ("Test cases", "Export chat") and opens the
+    test cases in the side panel, so things to try are visible from the start
+    (the panel can be closed, and reopened with its button).
+    """
+    await cl.context.emitter.set_commands([TEST_CASES_BUTTON, EXPORT_CHAT_BUTTON])
+    await _open_test_cases()
     try:
         await asyncio.to_thread(get_graph)
     except CollectionNotFoundError:
@@ -192,19 +214,22 @@ async def start_chat() -> None:
 @cl.on_message
 async def handle_message(message: cl.Message) -> None:
     """Answer a user message, or export the chat if "Export chat" was used."""
-    if message.command == EXPORT_CHAT_COMMAND:
-        if not message.content.strip():
-            # Sent with an empty box: only an export. Remove the empty
-            # message bubble so the chat shows just the PDF.
-            await message.remove()
-            await _export_chat()
-            return
-        # A question was typed too: answer it first, then export, so the
-        # PDF includes it.
+    command = {
+        EXPORT_CHAT_COMMAND: _export_chat,
+        TEST_CASES_COMMAND: _open_test_cases,
+    }.get(message.command or "")
+    if command is None:
         await _answer(message)
-        await _export_chat()
         return
+    if not message.content.strip():
+        # An input bar button sent with an empty box: only run the button.
+        # Remove the empty message bubble so the chat isn't cluttered.
+        await message.remove()
+        await command()
+        return
+    # A question was typed too: answer it first (so an export includes it).
     await _answer(message)
+    await command()
 
 
 async def _answer(message: cl.Message) -> None:
@@ -417,6 +442,27 @@ async def download_pdf(action: cl.Action) -> None:
         ),
         filename="iphone-guide-answer.pdf",
         intro="Here is the answer as a PDF:",
+    )
+
+
+@lru_cache
+def _test_cases() -> dict | None:
+    """The test cases for the side panel, read once (None if unavailable)."""
+    try:
+        return json.loads(TEST_CASES_DATA.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.exception("Test cases unavailable: %s", TEST_CASES_DATA)
+        return None
+
+
+async def _open_test_cases() -> None:
+    """Show the test cases in the side panel (a custom element)."""
+    data = _test_cases()
+    if data is None:  # a missing file must never break the chat
+        return
+    await cl.ElementSidebar.set_title(TEST_CASES_COMMAND)
+    await cl.ElementSidebar.set_elements(
+        [cl.CustomElement(name=TEST_CASES_ELEMENT, props=data)], key="test-cases"
     )
 
 
