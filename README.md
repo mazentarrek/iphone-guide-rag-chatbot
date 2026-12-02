@@ -19,7 +19,7 @@ Built with **LangGraph** (pipeline), **LangChain** (models, vector store),
 | **Follow-ups** | Each message is rewritten into a standalone question from the history ("Can I schedule it?" → "Can I schedule Do Not Disturb?"); memory is bounded by a rolling summary | [Bounded memory](#bounded-memory) |
 | **Chunking** | One chunk per section of the guide (sections found from font sizes), up to 1,500 characters, long sections split by paragraph with overlap, heading path prepended | [Ingestion and chunking](#ingestion-and-chunking-decisions) |
 | **Models** | `gpt-6-luna` (chat) and `text-embedding-3-small` (embeddings), both OpenAI | [Model choices](#model-choices) |
-| **Bonuses** | Hybrid search, reranking, small talk, LangSmith tracing, 109 unit tests, bounded memory, PDF download, live pipeline steps in the UI | [Bonus features](#bonus-features) |
+| **Bonuses** | Hybrid search, reranking, small talk, grounding check, LangSmith tracing, 115 unit tests, bounded memory, PDF download, live pipeline steps in the UI | [Bonus features](#bonus-features) |
 
 **Measured:** 33/33 real-model evaluation runs pass (answers cite the
 expected page, out-of-scope questions are refused, small talk stays small
@@ -83,6 +83,7 @@ about 700 MB. Once the container starts, the UI is up in about 10 seconds.
 | `CHAT_REASONING_EFFORT` | no | Defaults to `low` |
 | `HYBRID_SEARCH` | no | Defaults to `true` (vector + BM25 keyword search); `false` for vector search only |
 | `RERANKER_ENABLED` | no | Defaults to `true`; `false` keeps the search order |
+| `GROUNDING_CHECK_ENABLED` | no | Defaults to `true`: after an answer is shown, check it against its passages and note the result under it |
 | `RERANK_ON_RETRY` | no | Defaults to `false`: the second search (after a query rewrite) keeps the search order, saving ~2 s on the slowest path |
 | `LANGSMITH_TRACING` | no | `true` to send a trace of every turn to LangSmith (default `false`) |
 | `LANGSMITH_API_KEY` | no | LangSmith API key; required only when tracing is on |
@@ -191,7 +192,7 @@ check_input ─(invalid)─▶ reject_input ─▶ [memory]
     └─▶ analyze_query ─(small talk)─▶ respond_small_talk ─▶ [memory]
             ├─(out of scope)─▶ refuse_out_of_scope ─▶ [memory]
             │
-            └─▶ retrieve ─▶ rerank ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ [memory]
+            └─▶ retrieve ─▶ rerank ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ check_grounding ─▶ [memory]
                    ▲                        │
                    │                        ├─(none relevant, retry left)─▶ rewrite_query ─┐
                    └────────────────────────┼───────────────────────────────────────────────┘
@@ -213,6 +214,7 @@ check_input ─(invalid)─▶ reject_input ─▶ [memory]
 | `refuse` | no | Fixed "not in the guide" message naming what was looked for ("doesn't cover **Face ID**"), and that the guide covers iPhone 4 to 5s: no LLM, so nothing can be invented. |
 | `generate` | yes | Answers **only** from the relevant chunks, citing them as `[n]`. Streamed to the UI. |
 | `format_citations` | no | Builds the sources list from chunk **metadata**, keeping only `[n]` markers that point at a real chunk. |
+| `check_grounding` | yes | After the answer is shown: lists any statement the cited passages don't support, and a note under the answer gives the result (see [Grounding check](#grounding-check)). Advisory: never changes the answer. |
 | `summarize_memory` | sometimes | Keeps the conversation bounded: past 10 stored messages, folds older ones into a rolling summary (see [Bounded memory](#bounded-memory)). |
  
 **Why a graph and not a chain:** the flow has real decisions: small talk vs.
@@ -422,6 +424,25 @@ about" still resolves after many turns.
   ("the very first feature I asked about…", "the fingerprint feature I set up
   earlier…") were resolved from the summary to Airplane Mode and Touch ID and
   answered with citations.
+
+### Grounding check
+
+Every answer from the guide is checked once more after it is shown: one LLM
+call reads the answer together with the passages it was written from and lists
+any statement (a fact, step, setting path or number) that the passages don't
+state or clearly imply. A note under the answer gives the result:
+
+- *✓ Checked: every statement is supported by the cited passages.*
+- *⚠ Checked: 1 statement may go beyond the cited passages…* (the statements
+  are listed in the "grounding check" step of the answer pipeline)
+
+It runs after the reply, like the memory step, so the answer appears no
+later; the note follows about 1–2 s after. It only advises and never rewrites
+the answer, so a mistaken check can't damage a correct answer, and a slow or
+failed check (8 s timeout) is simply skipped. Refusals, small talk and
+rejected input skip it, since they contain nothing from the guide. On real
+answers, including a 1,469-character elaboration, it found every statement
+supported (no false alarms). Turn it off with `GROUNDING_CHECK_ENABLED=false`.
 
 ### PDF download
 
@@ -723,8 +744,10 @@ unstable connection a request can hang with no response. Each call therefore
 times out after **10 s** and the OpenAI client retries it (up to 2 retries),
 so a stuck call costs about 12 s instead of waiting 30 s first (with a 30 s
 timeout, one stuck call took a turn to 53 s). Reranking has its own 5 s limit
-and falls back to the search order; the Qdrant search is retried on a dropped
-connection.
+and falls back to the search order. Searches time out after **8 s** (a normal one takes
+under 1 s) and are retried up to 3 times on a dropped or stalled connection,
+so a network blip costs seconds, not the 30 s a default timeout would wait;
+ingestion keeps a separate 60 s timeout for its uploads.
 
 ---
 
@@ -736,7 +759,7 @@ connection.
 uv run pytest
 ```
 
-109 tests, no API keys or network needed: the LLM is a scripted fake that
+115 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
@@ -747,6 +770,7 @@ vector store. They cover:
 | `test_graph.py` | Every route: small talk, answer, retry then refuse (naming the target), out of scope refused without searching, empty / too long / unreadable input rejected with its own message (and non-Latin text accepted), per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message; a dropped search connection is retried, other errors are not |
 | `test_reranker.py` | Score ordering, ties, invalid model output, fallback on error and on timeout, skipped on the second search (and repeated there when `RERANK_ON_RETRY` is on) |
 | `test_memory.py` | Summary folding, history bounded over 16 turns, summary reaches query analysis, failed summary keeps history |
+| `test_grounding.py` | The check runs after the reply, reports unsupported statements without changing the answer, is skipped on failure, only runs for answers, and can be turned off |
 | `test_streaming.py` | Tokens then exactly one reply; the reply arrives before the memory step; every step starts then finishes before the reply; a refusal shows the rewrite and the second search; the memory step appears only when it acts |
 | `test_progress.py` | The text shown for each step: resolved follow-ups, search matches, rerank scores, the grading target, skipped reranking, memory folding |
 | `test_tracing.py` | Tracing off by default, on with a key, off without one; run name and session metadata |
@@ -763,12 +787,17 @@ uv run python -m scripts.evaluate --runs 3
 ```
 
 Unit tests prove the logic; LLM decisions can still vary between runs. This
-script runs 15 conversations several times each against the real models and
-checks the behaviour of the last reply (answered with an expected page,
-refused after searching, declined early as out of scope, rejected by the input
-check, or small talk) and that every turn stays under 15 s. The cases include
-both sides of the scope rule: "What's the weather in Cairo today?" must be
-declined early, while "How do I add a city in Weather?" must be answered. Latest result (on the first 11 cases, before the scope cases were added):
+script runs 20 conversations against the real models (three times each,
+except a 16-question session that runs once) and checks the behaviour of the
+last reply (answered with an expected page, refused after searching, declined
+early as out of scope, rejected by the input check, or small talk) and that
+every reply is ready within 15 s. The cases are built from the rubric: its own
+follow-ups ("Can you elaborate on that?", "What does it mean?"), empty and very
+long input, a 16-question session whose last question refers back to the
+first (which by then only survives in the memory summary), and both sides of
+the scope rule ("What's the weather in Cairo today?" must be declined early,
+while "How do I add a city in Weather?" must be answered). It also reports
+how many answers the grounding check found fully supported. Latest result (on the first 11 cases, before the scope cases were added):
 **33/33 runs passed**, including "How do I use Face ID?" refused 3/3 and
 "How do I set up Touch ID?" answered from pp. 37–38 3/3.
 
