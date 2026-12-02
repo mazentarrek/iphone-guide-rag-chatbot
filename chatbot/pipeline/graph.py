@@ -5,7 +5,7 @@ check_input ─(invalid)─▶ reject_input ─▶ [memory]
     └─▶ analyze_query ─(small talk)─▶ respond_small_talk ─▶ [memory]
             ├─(out of scope)─▶ refuse_out_of_scope ─▶ [memory]
             │
-            └─▶ retrieve ─▶ rerank ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ [memory]
+            └─▶ retrieve ─▶ rerank ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ check_grounding ─▶ [memory]
                    ▲                        │
                    │                        ├─(nothing relevant, retry left)─▶ rewrite_query ─┐
                    └────────────────────────┼─────────────────────────────────────────────────┘
@@ -29,6 +29,7 @@ from chatbot.config import Settings, get_settings
 from chatbot.models import get_chat_model
 from chatbot.pipeline.nodes import (
     ANALYZE_QUERY,
+    CHECK_GROUNDING,
     CHECK_INPUT,
     FORMAT_CITATIONS,
     GENERATE,
@@ -117,6 +118,8 @@ def build_graph(
     graph.add_node(REFUSE_OUT_OF_SCOPE, nodes.refuse_out_of_scope)
     graph.add_node(GENERATE, nodes.generate)
     graph.add_node(FORMAT_CITATIONS, nodes.format_citations)
+    if settings.grounding_check_enabled:
+        graph.add_node(CHECK_GROUNDING, nodes.check_grounding)
     graph.add_node(SUMMARIZE_MEMORY, nodes.summarize_memory)
 
     graph.add_edge(START, CHECK_INPUT)
@@ -138,14 +141,15 @@ def build_graph(
     graph.add_edge(REWRITE_QUERY, RETRIEVE)
     graph.add_edge(GENERATE, FORMAT_CITATIONS)
     # Every reply path ends with the memory step, which keeps history bounded.
-    for final_node in (
-        REJECT_INPUT,
-        RESPOND_SMALL_TALK,
-        REFUSE_OUT_OF_SCOPE,
-        REFUSE,
-        FORMAT_CITATIONS,
-    ):
+    for final_node in (REJECT_INPUT, RESPOND_SMALL_TALK, REFUSE_OUT_OF_SCOPE, REFUSE):
         graph.add_edge(final_node, SUMMARIZE_MEMORY)
+    # Answers from the guide are checked against their passages after the
+    # reply is shown, then go through the memory step like the rest.
+    if settings.grounding_check_enabled:
+        graph.add_edge(FORMAT_CITATIONS, CHECK_GROUNDING)
+        graph.add_edge(CHECK_GROUNDING, SUMMARIZE_MEMORY)
+    else:
+        graph.add_edge(FORMAT_CITATIONS, SUMMARIZE_MEMORY)
     graph.add_edge(SUMMARIZE_MEMORY, END)
 
     return graph.compile(checkpointer=checkpointer or InMemorySaver())

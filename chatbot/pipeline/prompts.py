@@ -34,6 +34,10 @@ Given the conversation so far and the latest user message:
    conversation: replace pronouns and references ("it", "that", "the second one")
    with what they refer to, and use the terms an iPhone manual would use.
    Keep the user's meaning; do not add new topics or answer the question.
+   If the user asks for more detail about the previous answer ("can you
+   elaborate on that?", "tell me more", "what does it mean?"), write a
+   request for all the details on that same topic, e.g. "What are all the
+   details the guide gives about setting up Touch ID?".
    Leave it empty for small_talk and out_of_scope.
 """
 
@@ -121,6 +125,9 @@ Rules:
   labelled as a different feature.
 - Follow the guide's wording for steps, buttons and setting paths. Use a
   numbered list for step-by-step instructions.
+- If the question asks for more detail or all the details on a topic, give
+  every relevant point the passages contain (each step, option, requirement
+  such as the iPhone model, note and warning), not a short summary.
 - "[icon]" marks a small button image the guide draws inside a sentence.
   Write it as "the icon", or "the <name> icon" only when the same passage
   names it (e.g. "Turn on Airplane Mode ... tap [icon]" becomes "tap the
@@ -135,6 +142,25 @@ Passages:
 {passages}
 
 Question: {question}
+"""
+
+GROUNDING_SYSTEM = """\
+You check an answer against the passages it was written from.
+List every statement in the answer that the passages do not state or clearly
+imply: a fact, a step, a setting path, a number or any other claim. Do not
+list:
+- citation markers like [1], formatting, or harmless rewording;
+- statements that the guide does not cover something, when the passages
+  indeed don't mention it.
+Return an empty list when every statement is supported.
+"""
+
+GROUNDING_USER = """\
+Passages:
+{passages}
+
+Answer to check:
+{answer}
 """
 
 SMALL_TALK_SYSTEM = f"""\

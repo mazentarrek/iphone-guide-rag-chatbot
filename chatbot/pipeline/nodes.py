@@ -26,7 +26,11 @@ from langchain_core.vectorstores import VectorStore
 from chatbot.config import Settings
 from chatbot.pipeline import prompts
 from chatbot.pipeline.reranker import Reranker
-from chatbot.pipeline.schemas import QueryAnalysis, RelevanceGrades
+from chatbot.pipeline.schemas import (
+    GroundingCheck,
+    QueryAnalysis,
+    RelevanceGrades,
+)
 from chatbot.pipeline.state import GraphState
 
 logger = logging.getLogger(__name__)
@@ -45,6 +49,7 @@ REWRITE_QUERY = "rewrite_query"
 REFUSE = "refuse"
 GENERATE = "generate"
 FORMAT_CITATIONS = "format_citations"
+CHECK_GROUNDING = "check_grounding"
 SUMMARIZE_MEMORY = "summarize_memory"
 
 REFUSE_OUT_OF_SCOPE = "refuse_out_of_scope"
@@ -105,6 +110,7 @@ class PipelineNodes:
         self._reranker = reranker  # None: keep the vector search order
         self._analyzer = llm.with_structured_output(QueryAnalysis)
         self._grader = llm.with_structured_output(RelevanceGrades)
+        self._grounding_checker = llm.with_structured_output(GroundingCheck)
 
     # --- Input validation (no LLM) ---------------------------------------
 
@@ -360,6 +366,36 @@ class PipelineNodes:
             for i in ids
         ]
         return {"sources": sources}
+
+    async def check_grounding(self, state: GraphState) -> dict:
+        """List any statement in the answer that its passages don't support.
+
+        Runs after the reply has been shown (like the memory step), so it adds
+        no visible delay, and only advises: the answer is never changed. The
+        UI shows the result as a note under the answer. A slow or failed check
+        is skipped ("checked": False) rather than delaying or failing the turn.
+        """
+        documents = state["relevant_documents"]
+        messages = [
+            SystemMessage(content=prompts.GROUNDING_SYSTEM),
+            HumanMessage(
+                content=prompts.GROUNDING_USER.format(
+                    passages=prompts.format_passages(documents),
+                    answer=state["answer"],
+                )
+            ),
+        ]
+        try:
+            check: GroundingCheck = await asyncio.wait_for(
+                self._grounding_checker.ainvoke(messages),
+                timeout=self._settings.grounding_timeout_seconds,
+            )
+        except Exception:
+            logger.warning("Grounding check skipped", exc_info=True)
+            return {"grounding": {"checked": False, "unsupported": []}}
+        unsupported = [claim for claim in check.unsupported_claims if claim.strip()]
+        logger.info("Grounding check: %d unsupported statement(s)", len(unsupported))
+        return {"grounding": {"checked": True, "unsupported": unsupported}}
 
     # --- Memory -------------------------------------------------------------
 

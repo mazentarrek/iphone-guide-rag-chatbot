@@ -17,6 +17,7 @@ from langchain_core.messages import RemoveMessage
 from chatbot.pipeline.citations import format_pages
 from chatbot.pipeline.nodes import (
     ANALYZE_QUERY,
+    CHECK_GROUNDING,
     GENERATE,
     GRADE_DOCUMENTS,
     REFUSE,
@@ -36,6 +37,7 @@ STEP_LABELS = {
     GRADE_DOCUMENTS: "relevance check",
     REWRITE_QUERY: "search rewrite",
     GENERATE: "answer writing",
+    CHECK_GROUNDING: "grounding check",
     REFUSE: "refusal",
     REFUSE_OUT_OF_SCOPE: "scope check",
     SUMMARIZE_MEMORY: "conversation memory",
@@ -127,6 +129,18 @@ def _out_of_scope(update: dict, turn: dict) -> str:
     )
 
 
+def _grounding(update: dict, turn: dict) -> str:
+    result = update.get("grounding") or {}
+    if not result.get("checked"):
+        return "Skipped: the check didn't finish in time (the answer is unchanged)."
+    unsupported = result.get("unsupported", [])
+    if not unsupported:
+        return "Every statement in the answer is supported by the cited passages."
+    lines = [f"{len(unsupported)} statement(s) not clearly supported by the passages:"]
+    lines += [f"- {claim}" for claim in unsupported]
+    return "\n".join(lines)
+
+
 def _memory(update: dict, turn: dict) -> str:
     folded = sum(isinstance(m, RemoveMessage) for m in update.get("messages", []))
     return f"Folded {folded} older messages into the conversation summary."
@@ -140,6 +154,7 @@ _DESCRIBERS = {
     REWRITE_QUERY: _rewrite,
     GENERATE: _generate,
     REFUSE: _refuse,
+    CHECK_GROUNDING: _grounding,
     REFUSE_OUT_OF_SCOPE: _out_of_scope,
     SUMMARIZE_MEMORY: _memory,
 }

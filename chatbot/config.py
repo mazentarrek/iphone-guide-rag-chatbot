@@ -71,6 +71,14 @@ class Settings(BaseSettings):
     # answered. The cost is a rare false refusal, never a wrong answer.
     rerank_on_retry: bool = False
 
+    # --- Grounding check ---
+    # After an answer is shown, one more LLM call lists any statement the
+    # cited passages don't support, and a note under the answer says whether
+    # it is fully grounded. It runs after the reply (no visible delay) and
+    # never changes the answer; on a timeout or error it is skipped.
+    grounding_check_enabled: bool = True
+    grounding_timeout_seconds: float = 8.0
+
     # --- Memory ---
     # When the stored conversation grows past `memory_max_messages`, all but
     # the last `memory_keep_messages` are folded into a rolling summary (one
@@ -88,7 +96,13 @@ class Settings(BaseSettings):
 
     # --- Vector store ---
     collection_prefix: str = "iphone_guide"
-    qdrant_timeout_seconds: int = 30
+    # A search normally takes under 1 s. A short timeout makes a dropped or
+    # stalled connection fail fast, so the search step's retry policy can try
+    # again within the 15 s response budget (a 30 s wait would exceed it).
+    qdrant_timeout_seconds: int = 8
+    # Ingestion uploads batches of chunks with their vectors, which can take
+    # longer than a search, so it gets its own, generous timeout.
+    qdrant_ingest_timeout_seconds: int = 60
 
     # --- Ingestion ---
     pdf_path: Path = Path("data/iphone_user_guide.pdf")

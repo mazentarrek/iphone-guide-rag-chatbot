@@ -28,6 +28,7 @@ from chatbot.pipeline.citations import (
 )
 from chatbot.pipeline.graph import build_graph
 from chatbot.pipeline.streaming import (
+    GroundingChecked,
     Reply,
     StepFinished,
     StepStarted,
@@ -89,6 +90,12 @@ MISSING_INDEX_MESSAGE = (
 STARTUP_ERROR_MESSAGE = (
     "The assistant could not start: the document index or AI service is "
     "unavailable. Please check the server logs and configuration (.env)."
+)
+# Notes added under an answer by the grounding check (see check_grounding).
+GROUNDING_OK_NOTE = "*✓ Checked: every statement is supported by the cited passages.*"
+GROUNDING_WARNING_NOTE = (
+    "*⚠ Checked: {count} {statements} may go beyond the cited passages. Please "
+    'verify on the cited pages (open the "answer pipeline" step for details).*'
 )
 TURN_ERROR_MESSAGE = (
     "Sorry, something went wrong while answering (the AI service or the search "
@@ -232,6 +239,9 @@ async def _answer(message: cl.Message) -> None:
                 await steps.start(event)
             elif isinstance(event, StepFinished):
                 await steps.finish(event)
+            elif isinstance(event, GroundingChecked):
+                if sent:  # the check runs after the reply; add its note under it
+                    await _add_grounding_note(reply, event)
             elif not sent:
                 await steps.close()
                 await _finish_reply(reply, message.content, event)
@@ -379,6 +389,19 @@ async def _finish_reply(reply: cl.Message, question: str, event: Reply) -> None:
         ]
     await reply.send()
     _record_exchange(question, event)
+
+
+async def _add_grounding_note(reply: cl.Message, event: GroundingChecked) -> None:
+    """Add the grounding check's result under an answer that is already shown."""
+    if event.unsupported:
+        count = len(event.unsupported)
+        note = GROUNDING_WARNING_NOTE.format(
+            count=count, statements="statement" if count == 1 else "statements"
+        )
+    else:
+        note = GROUNDING_OK_NOTE
+    reply.content += f"\n\n{note}"
+    await reply.update()
 
 
 def _pdf_sources(sources: list[dict]) -> list[dict]:

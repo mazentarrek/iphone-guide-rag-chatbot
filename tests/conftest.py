@@ -18,7 +18,7 @@ from langchain_core.vectorstores import InMemoryVectorStore
 from pydantic import Field
 
 from chatbot.config import Settings
-from chatbot.pipeline.schemas import QueryAnalysis, RerankScores
+from chatbot.pipeline.schemas import GroundingCheck, QueryAnalysis, RerankScores
 
 PDF_PATH = Path(__file__).resolve().parent.parent / "data" / "iphone_user_guide.pdf"
 
@@ -27,8 +27,9 @@ PDF_PATH = Path(__file__).resolve().parent.parent / "data" / "iphone_user_guide.
 def settings() -> Settings:
     """Settings with dummy secrets, ignoring any real .env file.
 
-    The reranker is off by default so routing tests don't have to script its
-    scores; reranking has its own tests that switch it on or inject a fake.
+    The reranker and the grounding check are off by default so routing tests
+    don't have to script their outputs; each has its own tests that switch it
+    on or inject a fake.
     """
     return Settings(
         _env_file=None,
@@ -36,6 +37,7 @@ def settings() -> Settings:
         qdrant_url="http://localhost:6333",
         qdrant_api_key="test",
         reranker_enabled=False,
+        grounding_check_enabled=False,
         # Explicit values beat environment variables, so a LANGSMITH_* variable
         # on the developer's machine can't switch tracing on in tests.
         langsmith_tracing=False,
@@ -48,7 +50,8 @@ class ScriptedLLM(GenericFakeChatModel):
 
     Plain calls (small talk, rewrite, generate) pop from `messages`.
     Structured calls pop from `analyses` (QueryAnalysis), `rankings`
-    (RerankScores) or `grades` (RelevanceGrades), so a test fully controls
+    (RerankScores), `checks` (GroundingCheck) or `grades` (RelevanceGrades;
+    the default queue), so a test fully controls
     every decision in the graph. Prompts are recorded so tests can check what
     a step was asked: structured calls in `structured_inputs` as (schema,
     messages), plain calls in `plain_inputs`.
@@ -57,6 +60,7 @@ class ScriptedLLM(GenericFakeChatModel):
     analyses: list = Field(default_factory=list)
     rankings: list = Field(default_factory=list)
     grades: list = Field(default_factory=list)
+    checks: list = Field(default_factory=list)
     structured_inputs: list = Field(default_factory=list)
     plain_inputs: list = Field(default_factory=list)
 
@@ -65,7 +69,11 @@ class ScriptedLLM(GenericFakeChatModel):
         return await super().ainvoke(input, config, **kwargs)
 
     def with_structured_output(self, schema, **kwargs):
-        queues = {QueryAnalysis: self.analyses, RerankScores: self.rankings}
+        queues = {
+            QueryAnalysis: self.analyses,
+            RerankScores: self.rankings,
+            GroundingCheck: self.checks,
+        }
         queue = queues.get(schema, self.grades)
 
         def respond(messages):

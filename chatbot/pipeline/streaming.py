@@ -27,6 +27,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 
 from chatbot.pipeline.nodes import (
+    CHECK_GROUNDING,
     FORMAT_CITATIONS,
     GENERATE,
     REFUSE,
@@ -82,7 +83,14 @@ class StepFinished:
     seconds: float
 
 
-Event = Token | Reply | StepStarted | StepFinished
+@dataclass(frozen=True)
+class GroundingChecked:
+    """Result of the grounding check, which arrives after the reply."""
+
+    unsupported: list[str]  # statements the passages don't support (empty: all)
+
+
+Event = Token | Reply | StepStarted | StepFinished | GroundingChecked
 
 
 async def stream_turn(
@@ -131,6 +139,8 @@ async def stream_turn(
                     node, time.perf_counter()
                 )
                 yield StepFinished(node, STEP_LABELS[node], summary, seconds)
+            if node == CHECK_GROUNDING and update.get("grounding", {}).get("checked"):
+                yield GroundingChecked(list(update["grounding"]["unsupported"]))
             if node in REPLY_NODES:
                 yield Reply(
                     answer=turn["answer"],

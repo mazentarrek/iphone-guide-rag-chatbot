@@ -78,3 +78,15 @@ class RelevanceGrades(BaseModel):
             "list if no passage mentions the target itself."
         )
     )
+
+
+class GroundingCheck(BaseModel):
+    """Statements in an answer that its passages don't support."""
+
+    unsupported_claims: list[str] = Field(
+        description=(
+            "Each statement in the answer (a fact, step, setting, number or "
+            "claim) that the passages do not state or clearly imply, quoted or "
+            "briefly paraphrased. Empty if every statement is supported."
+        )
+    )

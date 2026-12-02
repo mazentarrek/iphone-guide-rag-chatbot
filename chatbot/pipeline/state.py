@@ -45,6 +45,8 @@ class GraphState(TypedDict, total=False):
     # True when the turn ended in a fixed "can't answer" reply (not in the
     # guide, or out of scope), so callers don't have to match reply text.
     refused: bool
+    # Result of the grounding check: {"checked": bool, "unsupported": [...]}.
+    grounding: dict
 
 
 def new_turn_input(message: str) -> GraphState:
@@ -64,4 +66,5 @@ def new_turn_input(message: str) -> GraphState:
         answer="",
         sources=[],
         refused=False,
+        grounding={},
     )
