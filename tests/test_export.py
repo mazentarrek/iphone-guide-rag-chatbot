@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from reportlab.platypus import Paragraph
 
-from chatbot.export import _markup, _story, build_answer_pdf, pdf_safe
+from chatbot.export import (
+    _chat_story,
+    _markup,
+    _story,
+    build_answer_pdf,
+    build_chat_pdf,
+    pdf_safe,
+)
 
 SOURCES = [{"id": 1, "pages": [40], "heading_path": "Basics > Travel with iPhone"}]
 
@@ -67,3 +74,37 @@ def test_pdf_safe_maps_characters_the_font_cannot_draw():
 
 def test_markup_escapes_and_renders_bold():
     assert _markup("a < b & **c**") == "a &lt; b &amp; <b>c</b>"
+
+
+TURNS = [
+    {
+        "question": "How do I turn on Airplane Mode?",
+        "answer": "Swipe up and tap the Airplane Mode icon [1].",
+        "sources": SOURCES,
+        "standalone_question": "",
+    },
+    {
+        "question": "Can I schedule it?",
+        "answer": "Yes [1].",
+        "sources": [
+            {"id": 1, "pages": [32], "heading_path": "Basics > Do Not Disturb"}
+        ],
+        "standalone_question": "Can I schedule Do Not Disturb?",
+    },
+    {"question": "thanks", "answer": "You're welcome!"},  # small talk: no sources
+]
+
+
+def test_chat_pdf_is_generated():
+    pdf = build_chat_pdf(TURNS)
+    assert pdf.startswith(b"%PDF")
+
+
+def test_chat_pdf_lists_every_turn_in_order_with_its_sources():
+    content = texts(_chat_story(TURNS))
+    numbered = [t for t in content if t.startswith("Question ")]
+    assert numbered == ["Question 1", "Question 2", "Question 3"]
+    assert content.index("How do I turn on Airplane Mode?") < content.index("thanks")
+    assert "Interpreted as: Can I schedule Do Not Disturb?" in content
+    assert "p. 32 · Basics > Do Not Disturb" in content
+    assert "3 questions and answers" in content

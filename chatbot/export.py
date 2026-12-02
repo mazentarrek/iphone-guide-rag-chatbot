@@ -1,4 +1,4 @@
-"""Export a question and its cited answer as a PDF (for the download button).
+"""Export answers as PDFs: one cited answer, or the whole conversation.
 
 ReportLab builds the document from "flowables" (paragraphs, lines, spacers)
 that it lays out onto pages. Answers contain light Markdown (paragraphs,
@@ -107,6 +107,21 @@ def _answer_flowables(answer: str, styles: dict[str, ParagraphStyle]) -> list:
     return flowables
 
 
+def _render(story: list, title: str) -> bytes:
+    """Lay the flowables out on A4 pages and return the PDF bytes."""
+    buffer = io.BytesIO()
+    SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        leftMargin=2 * cm,
+        rightMargin=2 * cm,
+        topMargin=2 * cm,
+        bottomMargin=2 * cm,
+        title=title,
+    ).build(story)
+    return buffer.getvalue()
+
+
 def build_answer_pdf(
     question: str,
     answer: str,
@@ -126,46 +141,96 @@ def build_answer_pdf(
     Returns:
         The PDF file content.
     """
-    buffer = io.BytesIO()
-    SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        leftMargin=2 * cm,
-        rightMargin=2 * cm,
-        topMargin=2 * cm,
-        bottomMargin=2 * cm,
+    return _render(
+        _story(question, answer, sources, standalone_question),
         title="iPhone User Guide answer",
-    ).build(_story(question, answer, sources, standalone_question))
-    return buffer.getvalue()
+    )
+
+
+def _header(title: str, styles: dict[str, ParagraphStyle]) -> list:
+    """Document title, generation time and a divider."""
+    return [
+        Paragraph(_markup(title), styles["title"]),
+        Paragraph(f"Generated {datetime.now(UTC):%Y-%m-%d %H:%M} UTC", styles["meta"]),
+        HRFlowable(width="100%", color=colors.lightgrey, spaceBefore=6, spaceAfter=6),
+    ]
+
+
+def _turn_flowables(
+    question: str,
+    answer: str,
+    sources: list[dict],
+    standalone_question: str,
+    styles: dict[str, ParagraphStyle],
+    question_label: str = "Question",
+) -> list:
+    """One question with its answer and sources (shared by both PDFs)."""
+    flowables = [
+        Paragraph(question_label, styles["heading"]),
+        Paragraph(_markup(question), styles["body"]),
+    ]
+    if standalone_question and standalone_question.strip() != question.strip():
+        flowables.append(
+            Paragraph(
+                f"<i>Interpreted as: {_markup(standalone_question)}</i>", styles["meta"]
+            )
+        )
+    flowables += [
+        Paragraph("Answer", styles["heading"]),
+        *_answer_flowables(answer, styles),
+    ]
+    if sources:
+        flowables.append(Paragraph("Sources", styles["heading"]))
+        for source in sources:
+            text = f"{format_pages(source['pages'])} · {source['heading_path']}"
+            flowables.append(
+                Paragraph(_markup(text), styles["list"], bulletText=f"[{source['id']}]")
+            )
+    return flowables
 
 
 def _story(
     question: str, answer: str, sources: list[dict], standalone_question: str
 ) -> list:
-    """The document's content, top to bottom, as ReportLab flowables."""
+    """The single-answer document's content, top to bottom."""
     styles = _styles()
-    story = [
-        Paragraph(_markup(f"Answer from the {GUIDE_NAME}"), styles["title"]),
-        Paragraph(f"Generated {datetime.now(UTC):%Y-%m-%d %H:%M} UTC", styles["meta"]),
-        HRFlowable(width="100%", color=colors.lightgrey, spaceBefore=6, spaceAfter=6),
-        Paragraph("Question", styles["heading"]),
-        Paragraph(_markup(question), styles["body"]),
-    ]
-    if standalone_question and standalone_question.strip() != question.strip():
-        story.append(
-            Paragraph(
-                f"<i>Interpreted as: {_markup(standalone_question)}</i>", styles["meta"]
-            )
-        )
-    story += [
-        Paragraph("Answer", styles["heading"]),
-        *_answer_flowables(answer, styles),
-    ]
-    if sources:
-        story.append(Paragraph("Sources", styles["heading"]))
-        for source in sources:
-            text = f"{format_pages(source['pages'])} · {source['heading_path']}"
+    return _header(f"Answer from the {GUIDE_NAME}", styles) + _turn_flowables(
+        question, answer, sources, standalone_question, styles
+    )
+
+
+def _chat_story(turns: list[dict]) -> list:
+    """The whole-chat document: every question and answer, in order."""
+    styles = _styles()
+    story = _header(f"Conversation about the {GUIDE_NAME}", styles)
+    story.append(Paragraph(f"{len(turns)} questions and answers", styles["meta"]))
+    for number, turn in enumerate(turns, start=1):
+        if number > 1:
             story.append(
-                Paragraph(_markup(text), styles["list"], bulletText=f"[{source['id']}]")
+                HRFlowable(
+                    width="100%", color=colors.lightgrey, spaceBefore=10, spaceAfter=2
+                )
             )
+        story += _turn_flowables(
+            turn["question"],
+            turn["answer"],
+            turn.get("sources", []),
+            turn.get("standalone_question", ""),
+            styles,
+            question_label=f"Question {number}",
+        )
     return story
+
+
+def build_chat_pdf(turns: list[dict]) -> bytes:
+    """Render the whole conversation as one PDF.
+
+    Args:
+        turns: The session's exchanges in order, each with `question`,
+            `answer`, and optionally `sources` and `standalone_question`
+            (the same fields as one answer's PDF).
+
+    Returns:
+        The PDF file content.
+    """
+    return _render(_chat_story(turns), title="iPhone User Guide conversation")

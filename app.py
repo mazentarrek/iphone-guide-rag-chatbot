@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from functools import lru_cache
 
 import chainlit as cl
@@ -17,7 +18,7 @@ from chainlit.utils import utc_now
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
 
-from chatbot.export import build_answer_pdf
+from chatbot.export import build_answer_pdf, build_chat_pdf
 from chatbot.pipeline.citations import (
     citation_label,
     format_sources,
@@ -46,7 +47,9 @@ except ValidationError:
     logger.warning("Tracing not configured: settings could not be loaded")
 
 PDF_ACTION = "download_pdf"
+CHAT_PDF_ACTION = "download_chat_pdf"
 PDF_ERROR_MESSAGE = "Sorry, the PDF could not be created. Please try again."
+TRANSCRIPT_KEY = "transcript"  # user_session key: this chat's exchanges, in order
 
 # Example questions, shown as starters on the empty chat screen and as "Try
 # asking" buttons under every reply, so anyone testing the app can try each
@@ -147,6 +150,14 @@ async def _show_suggestions(question: str) -> None:
             )
             for example in EXAMPLE_QUESTIONS
             if example.casefold() != asked
+        ]
+        + [
+            cl.Action(
+                name=CHAT_PDF_ACTION,
+                label="Download this chat as PDF",
+                icon="file-down",
+                payload={},
+            )
         ],
     )
     await suggestions.send()
@@ -334,49 +345,90 @@ async def _finish_reply(reply: cl.Message, question: str, event: Reply) -> None:
         reply.actions = [
             cl.Action(
                 name=PDF_ACTION,
-                label="Download as PDF",
+                label="Download answer as PDF",
                 icon="download",
                 payload={
                     "question": question,
                     "standalone_question": event.standalone_question,
                     "answer": event.answer,
-                    # The PDF lists pages and sections, not passage text.
-                    "sources": [
-                        {k: v for k, v in source.items() if k != "text"}
-                        for source in event.sources
-                    ],
+                    "sources": _pdf_sources(event.sources),
                 },
             )
         ]
     await reply.send()
+    _record_exchange(question, event)
+
+
+def _pdf_sources(sources: list[dict]) -> list[dict]:
+    """Sources as the PDFs list them: pages and sections, not passage text."""
+    return [{k: v for k, v in source.items() if k != "text"} for source in sources]
+
+
+def _record_exchange(question: str, event: Reply) -> None:
+    """Add this question and its reply to the chat's transcript.
+
+    The transcript is kept in the Chainlit session (server memory, one per
+    browser tab), separately from the graph's history: the graph trims old
+    messages into a summary, but the downloaded chat should contain every
+    exchange in full.
+    """
+    transcript: list[dict] = cl.user_session.get(TRANSCRIPT_KEY) or []
+    transcript.append(
+        {
+            "question": question,
+            "answer": event.answer,
+            "sources": _pdf_sources(event.sources),
+            "standalone_question": event.standalone_question,
+        }
+    )
+    cl.user_session.set(TRANSCRIPT_KEY, transcript)
 
 
 @cl.action_callback(PDF_ACTION)
 async def download_pdf(action: cl.Action) -> None:
     """Build the PDF for the clicked answer and send it as a downloadable file."""
     payload = action.payload
-    try:
-        # ReportLab is CPU-bound: run it off the event loop so other users'
-        # sessions keep streaming while the PDF is built.
-        pdf = await asyncio.to_thread(
-            build_answer_pdf,
+    await _send_pdf(
+        lambda: build_answer_pdf(
             payload["question"],
             payload["answer"],
             payload["sources"],
             payload.get("standalone_question", ""),
-        )
+        ),
+        filename="iphone-guide-answer.pdf",
+        intro="Here is the answer as a PDF:",
+    )
+
+
+@cl.action_callback(CHAT_PDF_ACTION)
+async def download_chat_pdf(action: cl.Action) -> None:
+    """Build a PDF of every question and answer in this chat so far."""
+    transcript: list[dict] = cl.user_session.get(TRANSCRIPT_KEY) or []
+    if not transcript:
+        await cl.Message(content="There is nothing in this chat to export yet.").send()
+        return
+    await _send_pdf(
+        lambda: build_chat_pdf(transcript),
+        filename="iphone-guide-chat.pdf",
+        intro=f"Here is the whole chat ({len(transcript)} questions) as a PDF:",
+    )
+
+
+async def _send_pdf(build: Callable[[], bytes], filename: str, intro: str) -> None:
+    """Build a PDF off the event loop and send it as a downloadable file."""
+    try:
+        # ReportLab is CPU-bound: run it in a worker thread so other users'
+        # sessions keep streaming while the PDF is built.
+        pdf = await asyncio.to_thread(build)
     except Exception:
         logger.exception("PDF export failed")
         await cl.Message(content=PDF_ERROR_MESSAGE).send()
         return
     await cl.Message(
-        content="Here is the answer as a PDF:",
+        content=intro,
         elements=[
             cl.File(
-                name="iphone-guide-answer.pdf",
-                content=pdf,
-                mime="application/pdf",
-                display="inline",
+                name=filename, content=pdf, mime="application/pdf", display="inline"
             )
         ],
     ).send()
