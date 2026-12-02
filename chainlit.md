@@ -1,16 +1,34 @@
 # iPhone Guide Assistant
 
-Ask me questions about the **iPhone User Guide for iOS 7.1** and I'll answer using only what's written in the guide.
+I answer questions about using an iPhone, **using only the iPhone User Guide for iOS 7.1**. The guide covers **iPhone 4, iPhone 4s, iPhone 5, iPhone 5c and iPhone 5s**, so features of later models and iOS versions (such as Face ID) aren't in it.
 
-- Every answer includes the **page number(s)** it came from, so you can check it against the guide.
-- If the guide doesn't cover your question, I'll tell you instead of guessing.
-- Answers with sources can be saved with **Download as PDF**.
-- This guide is for **iOS 7.1** (iPhone 4 to 5s), so features from newer iPhones and iOS versions aren't covered.
+### Reading an answer
+
+- **Every answer cites its sources:** the page(s) and section of the guide, listed under the answer.
+- **Click a number like [1]** in the answer or the sources list to read the exact passage from the guide in a side panel.
+- **See how the answer was found:** above each answer, the steps the assistant took (understanding the question, searching the guide, ranking the passages, checking they really cover it) can be opened to see what each one found.
+- **Download as PDF** saves an answer with its sources.
+
+### Follow-up questions
+
+Ask follow-ups naturally, for example *"How do I turn it on?"* or *"Can you elaborate on that?"*. The assistant works out what "it" or "that" refers to from the conversation.
+
+### When I can't answer
+
+I say so instead of guessing:
+
+- **Not in the guide:** for example *"How do I use Face ID?"*. I tell you which feature the guide doesn't cover.
+- **Not about using an iPhone:** for example today's weather or general knowledge.
+- **Not a readable question:** an empty message, only symbols, or a message over 1,000 characters.
 
 ### Try asking
+
 - How do I turn on Airplane Mode?
-- How can I schedule Do Not Disturb?
+- Can I schedule Do Not Disturb?
 - How do I set up Touch ID?
+- How do I add a city in Weather?
+
+These and more are also shown as buttons under every reply.
 
 ---
 
