@@ -906,9 +906,7 @@ dependencies = [
     { name = "langchain-core" },
     { name = "langchain-openai" },
     { name = "langchain-qdrant" },
-    { name = "langchain-text-splitters" },
     { name = "pydantic-settings" },
-    { name = "pymupdf" },
     { name = "qdrant-client" },
     { name = "reportlab" },
 ]
@@ -919,6 +917,10 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "ruff" },
 ]
+ingest = [
+    { name = "langchain-text-splitters" },
+    { name = "pymupdf" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -927,9 +929,7 @@ requires-dist = [
     { name = "langchain-core", specifier = ">=1.8.5" },
     { name = "langchain-openai", specifier = ">=1.8.5" },
     { name = "langchain-qdrant", specifier = ">=1.2.0" },
-    { name = "langchain-text-splitters", specifier = ">=1.2.0" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
-    { name = "pymupdf", specifier = ">=2.2" },
     { name = "qdrant-client", specifier = ">=1.15.1" },
     { name = "reportlab", specifier = ">=5.1.2" },
 ]
@@ -939,6 +939,10 @@ dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "ruff", specifier = ">=0.17.6" },
+]
+ingest = [
+    { name = "langchain-text-splitters", specifier = ">=1.2.0" },
+    { name = "pymupdf", specifier = ">=2.2" },
 ]
 
 [[package]]

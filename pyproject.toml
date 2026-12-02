@@ -4,15 +4,14 @@ version = "0.1.0"
 description = "RAG chatbot that answers questions about the iPhone User Guide with page-level citations. Built with LangGraph, Chainlit and a cloud vector database, packaged in Docker."
 readme = "README.md"
 requires-python = ">=3.13"
+# What the running app needs (and all the Docker image installs).
 dependencies = [
     "chainlit>=2.12.0",
     "langchain>=1.5.2",
     "langchain-core>=1.8.5",
     "langchain-openai>=1.8.5",
     "langchain-qdrant>=1.2.0",
-    "langchain-text-splitters>=1.2.0",
     "pydantic-settings>=2.16.3",
-    "pymupdf>=2.2",
     "qdrant-client>=1.15.1",
     "reportlab>=5.1.2",
 ]
@@ -23,6 +22,19 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
 ]
+# Only for building the index (scripts/ingest.py): reading the PDF and
+# chunking it. PyMuPDF alone pulls in onnxruntime, networkx and its layout
+# add-ons, so keeping these out of the runtime image makes it much smaller
+# and faster to build.
+ingest = [
+    "langchain-text-splitters>=1.2.0",
+    "pymupdf>=2.2",
+]
+
+[tool.uv]
+# A plain `uv sync` installs everything for local work (app, tests,
+# ingestion); the Dockerfile opts out with --no-default-groups.
+default-groups = ["dev", "ingest"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

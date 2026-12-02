@@ -26,11 +26,13 @@ USER appuser
 # 1) Dependencies only. This layer is cached and rebuilt only when the lock
 #    file changes, so editing code doesn't reinstall every package.
 #    --locked fails the build if uv.lock is out of date instead of silently
-#    resolving new versions; --no-dev leaves out tools like ruff; --no-cache
-#    keeps uv's download cache out of the image (Docker's layer cache already
-#    covers rebuilds).
+#    resolving new versions; --no-default-groups installs only the app's
+#    runtime dependencies, leaving out the dev tools (pytest, ruff) and the
+#    ingestion group (PyMuPDF and its onnxruntime/networkx dependencies,
+#    only needed to build the index); --no-cache keeps uv's download cache
+#    out of the image (Docker's layer cache already covers rebuilds).
 COPY --chown=appuser:appuser pyproject.toml uv.lock .python-version ./
-RUN uv sync --locked --no-dev --no-install-project --no-cache
+RUN uv sync --locked --no-default-groups --no-install-project --no-cache
 
 # 2) Application code: only what the app needs at runtime. The ingestion
 #    script and the PDF are not copied, because the index already lives in
