@@ -8,6 +8,24 @@ of guessing.
 Built with **LangGraph** (pipeline), **LangChain** (models, vector store),
 **Qdrant Cloud** (vector database), **OpenAI** (embeddings and chat) and
 **Chainlit** (chat UI), packaged as a single Docker image.
+
+## At a glance
+
+| | How | Details |
+|---|---|---|
+| **Pipeline** | A LangGraph state machine: input check → question analysis → hybrid search → rerank → relevance check → answer, with a query-rewrite retry and a fixed refusal | [The LangGraph pipeline](#the-langgraph-pipeline) |
+| **No hallucination** | Only chunks that pass an LLM relevance check reach the answer; if none pass (after one rewrite), a fixed "not in the guide" reply, with no LLM involved | [Pipeline](#the-langgraph-pipeline) |
+| **Citations** | Page and section on every answer, built from chunk metadata (never from the model's text); each `[n]` opens the cited passage | [Chat interface](#chat-interface) |
+| **Follow-ups** | Each message is rewritten into a standalone question from the history ("Can I schedule it?" → "Can I schedule Do Not Disturb?"); memory is bounded by a rolling summary | [Bounded memory](#bounded-memory) |
+| **Chunking** | One chunk per section of the guide (sections found from font sizes), up to 1,500 characters, long sections split by paragraph with overlap, heading path prepended | [Ingestion and chunking](#ingestion-and-chunking-decisions) |
+| **Models** | `gpt-6-luna` (chat) and `text-embedding-3-small` (embeddings), both OpenAI | [Model choices](#model-choices) |
+| **Bonuses** | Hybrid search, reranking, small talk, LangSmith tracing, 87 unit tests, bounded memory, PDF download, live pipeline steps in the UI | [Bonus features](#bonus-features) |
+
+**Measured:** 33/33 real-model evaluation runs pass (answers cite the
+expected page, out-of-scope questions are refused, small talk stays small
+talk); the right page reaches the model for 31/31 retrieval test questions;
+median turn 8.6 s, all under 15 s. See [Performance](#performance) and
+[Testing](#testing).
  
 ---
  
@@ -503,6 +521,16 @@ alias to it instead.
 | Embeddings | `text-embedding-3-small` (OpenAI, 1,536 dimensions) | Strong enough for 322 chunks of plain English; fast and cheap; hosted, so no model weights in the image; same API key as the chat model. |
 | Chat | `gpt-6-luna` (OpenAI), reasoning effort `low` | OpenAI's efficient tier for high-volume, focused tasks; four short LLM calls run per question, so latency and cost matter more than deep reasoning. Supports structured output, used by the analysis, reranking and grading steps. |
  
+**Version pinning:** both models are set by exact ID in `chatbot/config.py`
+(`openai:gpt-6-luna`, `openai:text-embedding-3-small`, overridable with
+`CHAT_MODEL` / `EMBEDDING_MODEL`), together with the reasoning effort (`low`).
+No moving alias (such as a `-latest` name) is used. OpenAI publishes no dated
+snapshot of either model (checked against the API's model list), so these IDs
+are the most specific versions available. If OpenAI updates a model behind its
+ID, `scripts/evaluate.py` and `scripts/evaluate_retrieval.py` show whether
+behaviour changed; for the embedding model, any real change also requires
+re-running ingestion.
+
 **Consistency:** ingestion and the app both build the embedding model through
 the same function, and the Qdrant collection name includes the model name
 (`iphone_guide__openai-text-embedding-3-small`). Changing `EMBEDDING_MODEL`
