@@ -360,6 +360,15 @@ variables; `chatbot/tracing.py` copies them from the settings (pydantic-settings
 reads `.env` but does not export it). Without a key, tracing is explicitly
 switched off.
 
+![LangSmith trace of one chat turn](docs/images/langsmith-trace.png)
+
+*One real turn in LangSmith: the run `chat_turn` (9.4 s) with a child run per
+graph node and its duration (`analyze_query` 1.99 s, `retrieve` 1.51 s,
+`rerank` 2.60 s, `grade_documents` 1.72 s, …), each `gpt-6-luna` call with its
+token count, and on the right the selected node's input and output: here the
+relevance check's target ("setting up Touch ID and changing the wallpaper on
+an iPhone") and the passages it kept.*
+
 ### Bounded memory
 
 When a conversation has more than **10 stored messages**, `summarize_memory`
