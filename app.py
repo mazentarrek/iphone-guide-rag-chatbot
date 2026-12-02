@@ -48,6 +48,23 @@ except ValidationError:
 PDF_ACTION = "download_pdf"
 PDF_ERROR_MESSAGE = "Sorry, the PDF could not be created. Please try again."
 
+# Example questions, shown as starters on the empty chat screen and as "Try
+# asking" buttons under every reply, so anyone testing the app can try each
+# behaviour in one click. The first five are answered from the guide (pages
+# checked by scripts/evaluate.py); the last shows a refusal for a feature the
+# guide doesn't cover.
+EXAMPLE_QUESTIONS = (
+    "How do I turn on Airplane Mode?",
+    "Can I schedule Do Not Disturb?",
+    "How do I set up Touch ID?",
+    "How do I make a request to Siri?",
+    "How do I add a city in Weather?",
+    "How do I use Face ID?",
+)
+STARTER_COUNT = 4  # the start screen shows the first four
+SUGGESTION_ACTION = "ask_suggestion"
+SUGGESTIONS_KEY = "suggestions_message"  # user_session key of the current row
+
 MISSING_INDEX_MESSAGE = (
     "The assistant could not start: the document index was not found in Qdrant. "
     "Please run the ingestion script (see the README) and restart."
@@ -93,20 +110,51 @@ async def warm_up() -> None:
 async def starters(user: cl.User | None = None, language: str | None = None) -> list:
     """Clickable example questions shown on the empty chat screen.
 
-    Each one is a question the guide answers (all are checked by
-    scripts/evaluate.py), so a first-time user sees a cited answer in one
-    click. The arguments are passed by Chainlit and not needed here.
+    Labels are the questions themselves, so it's clear what clicking sends.
+    The arguments are passed by Chainlit and not needed here.
     """
     return [
-        cl.Starter(
-            label="Turn on Airplane Mode", message="How do I turn on Airplane Mode?"
-        ),
-        cl.Starter(
-            label="Schedule Do Not Disturb", message="Can I schedule Do Not Disturb?"
-        ),
-        cl.Starter(label="Set up Touch ID", message="How do I set up Touch ID?"),
-        cl.Starter(label="Ask Siri", message="How do I make a request to Siri?"),
+        cl.Starter(label=question, message=question)
+        for question in EXAMPLE_QUESTIONS[:STARTER_COUNT]
     ]
+
+
+async def _show_suggestions(question: str) -> None:
+    """Show the example questions below the latest reply ("Try asking").
+
+    Starters only appear on the empty chat screen, so after the first message
+    these buttons keep the examples in view for the whole conversation. The
+    previous row is removed first, so only one set is ever shown, at the
+    bottom. The question just asked is left out.
+    """
+    previous: cl.Message | None = cl.user_session.get(SUGGESTIONS_KEY)
+    if previous is not None:
+        await previous.remove()
+    asked = question.strip().casefold()
+    suggestions = cl.Message(
+        content="**Try asking:**",
+        actions=[
+            cl.Action(
+                name=SUGGESTION_ACTION,
+                label=example,
+                icon="message-circle-question",
+                payload={"question": example},
+            )
+            for example in EXAMPLE_QUESTIONS
+            if example.casefold() != asked
+        ],
+    )
+    await suggestions.send()
+    cl.user_session.set(SUGGESTIONS_KEY, suggestions)
+
+
+@cl.action_callback(SUGGESTION_ACTION)
+async def ask_suggestion(action: cl.Action) -> None:
+    """Send a clicked example question as if the user had typed it."""
+    question = action.payload["question"]
+    message = cl.Message(content=question, author="User", type="user_message")
+    await message.send()
+    await handle_message(message)
 
 
 @cl.on_chat_start
@@ -161,6 +209,7 @@ async def handle_message(message: cl.Message) -> None:
         await cl.Message(content=TURN_ERROR_MESSAGE).send()
         return
     logger.info("Turn completed in %.1fs", time.perf_counter() - started)
+    await _show_suggestions(message.content)
 
 
 class PipelineSteps:
