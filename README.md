@@ -429,10 +429,13 @@ since there is nothing from the guide to export.
 
 ### Chat interface
 
-- **Live pipeline steps.** While a question is answered, each step appears
-  in the chat as it runs ("Using reranking…") and stays as a collapsed
-  "Used …" entry with what it did and how long it took. Opening them shows
-  how the answer, or the refusal, was reached:
+- **Live pipeline steps, in one line per turn.** While a question is
+  answered, an "answer pipeline" group is open above the reply, and each step
+  appears in it as it runs ("Using reranking…"), then shows its time
+  ("Used reranking · 1.6 s"). When the answer starts streaming, the group
+  folds itself into a single line ("Used answer pipeline · 6.9 s"), so the
+  chat stays compact. Opening it, then any step, shows how the answer, or the
+  refusal, was reached:
 
   | Step | Shows (real example: "Can I schedule it?" after asking about Do Not Disturb) |
   |---|---|

@@ -63,6 +63,9 @@ EXAMPLE_QUESTIONS = (
 )
 STARTER_COUNT = 4  # the start screen shows the first four
 SUGGESTION_ACTION = "ask_suggestion"
+# Shown as "Using answer pipeline" while it runs, "Used answer pipeline · 7.4 s"
+# when done (Chainlit adds the Using/Used prefix to every step).
+PIPELINE_GROUP_NAME = "answer pipeline"
 SUGGESTIONS_KEY = "suggestions_message"  # user_session key of the current row
 
 MISSING_INDEX_MESSAGE = (
@@ -190,12 +193,14 @@ async def handle_message(message: cl.Message) -> None:
             get_graph(), message.content, turn_config(cl.context.session.id)
         ):
             if isinstance(event, Token):
+                await steps.close()  # the answer is arriving: fold the steps
                 await reply.stream_token(event.text)
             elif isinstance(event, StepStarted):
                 await steps.start(event)
             elif isinstance(event, StepFinished):
                 await steps.finish(event)
             elif not sent:
+                await steps.close()
                 await _finish_reply(reply, message.content, event)
                 sent = True
                 logger.info("Reply ready in %.1fs", time.perf_counter() - started)
@@ -215,31 +220,53 @@ async def handle_message(message: cl.Message) -> None:
 
 
 class PipelineSteps:
-    """Shows each pipeline step in the chat as it runs ("Using reranking").
+    """Shows the pipeline steps of one turn, grouped under a single line.
 
-    A step appears, collapsed, when its node starts, and is filled in when
-    the node finishes: what it did (the question as understood, the passages
-    found and their rerank scores, what the relevance check looked for) and
-    how long it took. Clicking it opens the details, so anyone can see how an
-    answer, or a refusal, was reached.
+    The group ("Using answer pipeline") opens as soon as the first step
+    starts, so progress is visible live: each step appears inside it when its
+    node starts ("Using reranking") and gets its time in its name when it
+    finishes ("Used reranking · 2.2 s"), with the details (the question as
+    understood, the passages found and their rerank scores, what the
+    relevance check looked for) inside. When the answer starts streaming, the
+    group closes itself to one line ("Used answer pipeline · 7.4 s"), so the
+    chat stays compact; clicking it shows how the answer was reached.
     """
 
     def __init__(self) -> None:
         self._open: dict[str, cl.Step] = {}  # node -> its running step
+        self._group: cl.Step | None = None
+        self._group_started = 0.0  # perf_counter() when the group opened
+        self._group_closed = False
 
-    def _new_step(self, label: str) -> cl.Step:
-        # Explicit parent: the step belongs to this turn's run, next to the
-        # reply, not inside it.
-        current = cl.context.current_step
+    async def _parent_id(self) -> str | None:
+        """The group's id, creating and showing the group on first use."""
+        if self._group is None:
+            # Explicit parent: the group belongs to this turn's run, next to
+            # the reply, not inside it.
+            current = cl.context.current_step
+            self._group = cl.Step(
+                name=PIPELINE_GROUP_NAME,
+                type="tool",
+                parent_id=current.id if current else None,
+                show_input=False,
+                default_open=True,  # open while it runs...
+                auto_collapse=True,  # ...and closes itself once finished
+            )
+            self._group.start = utc_now()
+            self._group_started = time.perf_counter()
+            await self._group.send()
+        return self._group.id
+
+    async def _new_step(self, label: str) -> cl.Step:
         return cl.Step(
             name=label,
             type="tool",
-            parent_id=current.id if current else None,
+            parent_id=await self._parent_id(),
             show_input=False,
         )
 
     async def start(self, event: StepStarted) -> None:
-        step = self._new_step(event.label)
+        step = await self._new_step(event.label)
         step.start = utc_now()
         self._open[event.node] = step
         await step.send()
@@ -250,11 +277,26 @@ class PipelineSteps:
         step = self._open.pop(event.node, None)
         is_new = step is None
         if is_new:
-            step = self._new_step(event.label)
+            step = await self._new_step(event.label)
             step.start = utc_now()
-        step.output = f"{event.summary}\n\n*{event.seconds:.1f} s*"
+        step.name = f"{event.label} · {event.seconds:.1f} s"
+        step.output = event.summary
         step.end = utc_now()
         await (step.send() if is_new else step.update())
+
+    async def close(self) -> None:
+        """Mark the group finished (it collapses) and show the total time.
+
+        Called when the answer starts streaming, or when a reply that isn't
+        streamed (a refusal) is ready. Calling it again does nothing.
+        """
+        if self._group is None or self._group_closed:
+            return
+        self._group_closed = True
+        seconds = time.perf_counter() - self._group_started
+        self._group.name = f"{PIPELINE_GROUP_NAME} · {seconds:.1f} s"
+        self._group.end = utc_now()
+        await self._group.update()
 
     async def fail_open_steps(self) -> None:
         """Mark steps that were running when the turn failed."""
@@ -264,6 +306,7 @@ class PipelineSteps:
             step.end = utc_now()
             await step.update()
         self._open.clear()
+        await self.close()
 
 
 async def _finish_reply(reply: cl.Message, question: str, event: Reply) -> None:
