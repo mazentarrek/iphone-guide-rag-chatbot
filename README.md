@@ -19,7 +19,7 @@ Built with **LangGraph** (pipeline), **LangChain** (models, vector store),
 | **Follow-ups** | Each message is rewritten into a standalone question from the history ("Can I schedule it?" → "Can I schedule Do Not Disturb?"); memory is bounded by a rolling summary | [Bounded memory](#bounded-memory) |
 | **Chunking** | One chunk per section of the guide (sections found from font sizes), up to 1,500 characters, long sections split by paragraph with overlap, heading path prepended | [Ingestion and chunking](#ingestion-and-chunking-decisions) |
 | **Models** | `gpt-6-luna` (chat) and `text-embedding-3-small` (embeddings), both OpenAI | [Model choices](#model-choices) |
-| **Bonuses** | Hybrid search, reranking, small talk, grounding check, LangSmith tracing, 115 unit tests, bounded memory, PDF download, live pipeline steps in the UI | [Bonus features](#bonus-features) |
+| **Bonuses** | Hybrid search, reranking, small talk, grounding check, LangSmith tracing, 129 unit tests, bounded memory, PDF download, live pipeline steps in the UI | [Bonus features](#bonus-features) |
 
 **Measured:** 58/58 real-model evaluation runs pass, across 20 cases built
 from the rubric (answers cite the expected page, follow-ups and a 16-question
@@ -777,6 +777,17 @@ under 1 s) and are retried up to 3 times on a dropped or stalled connection,
 so a network blip costs seconds, not the 30 s a default timeout would wait;
 ingestion keeps a separate 60 s timeout for its uploads.
 
+**When something fails, the message says what to do.** Common failures are
+recognised from the error type (`chatbot/errors.py`) and get a specific
+message instead of a generic one: an OpenAI rate limit ("too many requests,
+try again in a few seconds"), an empty quota, a rejected `OPENAI_API_KEY`, a
+chat model the key can't use (set `CHAT_MODEL`), a timeout, and Qdrant being
+unreachable, rejecting `QDRANT_API_KEY`, or not found at `QDRANT_URL`. A
+mistyped key in `.env` therefore shows exactly which variable to fix, at
+startup. If the relevance check itself fails, no passage counts as checked:
+the search is rewritten and retried, then the question is refused, so an
+answer is never written from passages nobody checked.
+
 ---
 
 ## Testing
@@ -787,7 +798,7 @@ ingestion keeps a separate 60 s timeout for its uploads.
 uv run pytest
 ```
 
-115 tests, no API keys or network needed: the LLM is a scripted fake that
+129 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
@@ -795,9 +806,10 @@ vector store. They cover:
 |---|---|
 | `test_loader.py`, `test_chunking.py` | Section detection, page numbers, chunk boundaries and metadata (against the real PDF) |
 | `test_citations.py` | Sources come from metadata; invented `[n]` markers are dropped; the passage panel is titled as a source and quotes every line |
-| `test_graph.py` | Every route: small talk, answer, retry then refuse (naming the target), out of scope refused without searching, empty / too long / unreadable input rejected with its own message (and non-Latin text accepted), per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message; a dropped search connection is retried, other errors are not |
+| `test_graph.py` | Every route: small talk, answer, retry then refuse (naming the target), out of scope refused without searching, empty / too long / unreadable input rejected with its own message (and non-Latin text accepted), per-turn reset; grading still judges the user's question after a query rewrite; small talk sees only the latest message; a dropped search connection is retried, other errors are not; a failed relevance check never lets unchecked passages through (it rewrites, then refuses) |
 | `test_reranker.py` | Score ordering, ties, invalid model output, fallback on error and on timeout, skipped on the second search (and repeated there when `RERANK_ON_RETRY` is on) |
 | `test_memory.py` | Summary folding, history bounded over 16 turns, summary reaches query analysis, failed summary keeps history |
+| `test_errors.py` | The message shown for each failure: OpenAI rate limit, empty quota, rejected key, unavailable model, timeout; Qdrant unreachable, rejected key, wrong URL; wrapped errors; the generic fallback |
 | `test_grounding.py` | The check runs after the reply, reports unsupported statements without changing the answer, is skipped on failure, only runs for answers, and can be turned off |
 | `test_streaming.py` | Tokens then exactly one reply; the reply arrives before the memory step; every step starts then finishes before the reply; a refusal shows the rewrite and the second search; the memory step appears only when it acts |
 | `test_progress.py` | The text shown for each step: resolved follow-ups, search matches, rerank scores, the grading target, skipped reranking, memory folding |
