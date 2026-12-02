@@ -28,5 +28,5 @@ I say so instead of guessing:
 - How do I set up Touch ID?
 - How do I add a city in Weather?
 
-These and more are also shown as buttons under every reply.
+These and more are also shown as buttons under every reply. For the full list of things to try (answers, follow-ups, refusals and edge cases), see the **Test cases** panel on the right: click a question to send it. Closed it? Reopen it with the **Test cases** button in the message bar.
 

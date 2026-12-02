@@ -19,7 +19,7 @@ Built with **LangGraph** (pipeline), **LangChain** (models, vector store),
 | **Follow-ups** | Each message is rewritten into a standalone question from the history ("Can I schedule it?" → "Can I schedule Do Not Disturb?"); memory is bounded by a rolling summary | [Bounded memory](#bounded-memory) |
 | **Chunking** | One chunk per section of the guide (sections found from font sizes), up to 1,500 characters, long sections split by paragraph with overlap, heading path prepended | [Ingestion and chunking](#ingestion-and-chunking-decisions) |
 | **Models** | `gpt-6-luna` (chat) and `text-embedding-3-small` (embeddings), both OpenAI | [Model choices](#model-choices) |
-| **Bonuses** | Hybrid search, reranking, small talk, LangSmith tracing, 104 unit tests, bounded memory, PDF download, live pipeline steps in the UI | [Bonus features](#bonus-features) |
+| **Bonuses** | Hybrid search, reranking, small talk, LangSmith tracing, 109 unit tests, bounded memory, PDF download, live pipeline steps in the UI | [Bonus features](#bonus-features) |
 
 **Measured:** 33/33 real-model evaluation runs pass (answers cite the
 expected page, out-of-scope questions are refused, small talk stays small
@@ -97,7 +97,11 @@ the image (`.env` is excluded by `.dockerignore`) or committed (`.gitignore`).
 
 Each row is a behaviour you can check in the chat. Open the steps above an
 answer to see how it was reached, and click a citation number like `[1]` to
-read the cited passage. Pages refer to the PDF in `data/`.
+read the cited passage. Pages refer to the PDF in `data/`. The same list is
+in the app: it opens in a **side panel** when a chat starts, with a button
+that sends each question into the chat (reopen it with **Test cases** in the
+message input bar), and as a page in a new tab from **Test cases** in the
+header.
 
 **Answers with citations**
 
@@ -466,6 +470,17 @@ is removed.)
   opens the cited passage in a side panel titled **"Source: iPhone User Guide
   (iOS 7.1)"**, with its page and section and the exact text as a quote, so a
   citation can be checked without opening the PDF.
+- **Test cases side panel.** When a chat starts, this README's test cases
+  open in a side panel next to the chat, grouped and collapsible, each
+  question with a button that sends it straight into the chat and each row
+  with what to expect. The **Test cases** button in the message input bar
+  reopens it (for example after a citation panel replaced it). It is a
+  Chainlit custom element (`public/elements/TestCases.jsx`) fed with
+  `public/test-cases.json`. The same list is also a page in a new tab
+  (**Test cases** in the header, `public/test-cases.html`). Both files are
+  generated from the README section by `scripts/make_test_cases_page.py`
+  (the README isn't in the Docker image), and unit tests fail if either
+  differs from the README.
 - **Example questions, always in view.** The empty chat screen shows four
   example questions; after every reply, a **"Try asking"** row shows six as
   buttons (the previous row is removed, so there is only ever one, at the
@@ -725,7 +740,7 @@ connection.
 uv run pytest
 ```
 
-104 tests, no API keys or network needed: the LLM is a scripted fake that
+109 tests, no API keys or network needed: the LLM is a scripted fake that
 returns pre-set replies and decisions, and Qdrant is replaced by an in-memory
 vector store. They cover:
 
@@ -741,6 +756,7 @@ vector store. They cover:
 | `test_tracing.py` | Tracing off by default, on with a key, off without one; run name and session metadata |
 | `test_export.py` | Answer and whole-chat PDFs: content and order, numbered turns with their sources, lists and bold, characters the PDF font can't draw |
 | `test_models.py` | The warning filter matches only the intended warning |
+| `test_test_cases_page.py` | The side panel's data and the Test cases page match the README; only questions get send/copy buttons; HTML escaping |
 | `test_evaluate_retrieval.py` | The retrieval metrics: ranks, hit rates and MRR |
 | `test_sparse.py` | BM25 tokenizing and weights; indexing and hybrid search end to end on Qdrant in local mode; a clear error if the index has no keyword vectors |
 
