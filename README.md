@@ -98,10 +98,9 @@ the image (`.env` is excluded by `.dockerignore`) or committed (`.gitignore`).
 Each row is a behaviour you can check in the chat. Open the steps above an
 answer to see how it was reached, and click a citation number like `[1]` to
 read the cited passage. Pages refer to the PDF in `data/`. The same list is
-in the app: it opens in a **side panel** when a chat starts, with a button
-that sends each question into the chat (reopen it with **Test cases** in the
-message input bar), and as a page in a new tab from **Test cases** in the
-header.
+in the app: **Show test cases**, under every reply, opens it in a side panel
+with a button that sends each question into the chat, and **Test cases** in
+the header opens it as a page in a new tab.
 
 **Answers with citations**
 
@@ -144,7 +143,7 @@ header.
 | Ask 15 or more questions in one chat | Answers stay correct; every few turns a **conversation memory** step shows older messages folded into a summary |
 | Click `[1]` in an answer | The cited passage opens in a side panel |
 | Click **Download answer as PDF** under an answer | A PDF with the question, the answer and its sources |
-| Click **Export chat** in the message input bar, then Send (no typing needed) | One PDF with every question and answer of the chat so far, numbered, each with its sources |
+| Click **Export chat (PDF)** under the latest reply | One PDF with every question and answer of the chat so far, numbered, each with its sources |
 | Click a **Try asking** button under any reply | That question is sent, as if typed |
 
 Typical times: about 2 s for small talk and declined questions, 7–10 s for
@@ -432,16 +431,12 @@ follow-ups like "Can I schedule it?"), the answer with its lists and bold
 text, and the cited pages and sections. Small talk and refusals get no button,
 since there is nothing from the guide to export.
 
-**Export chat**, a button in the message input bar (next to the send
-button, so it stays out of the conversation), exports the whole conversation:
-select it and press Send, no typing needed. The PDF contains every question
-and reply in order, numbered, each with its interpretation and sources, in
-the same layout. The app keeps a transcript per chat for this, separately
-from the graph's memory, because the memory folds old messages into a summary
-while the export should contain every exchange in full. (Chainlit has no
-toolbar slot that runs code, so the button is a Chainlit "command": selecting
-it and sending an empty message triggers the export, and the empty message
-is removed.)
+**Export chat (PDF)**, in the row under the latest reply, exports the whole
+conversation in one click: every question and reply in order, numbered, each
+with its interpretation and sources, in the same layout. The app keeps a
+transcript per chat for this, separately from the graph's memory, because the
+memory folds old messages into a summary while the export should contain
+every exchange in full.
 
 ### Chat interface
 
@@ -470,20 +465,21 @@ is removed.)
   opens the cited passage in a side panel titled **"Source: iPhone User Guide
   (iOS 7.1)"**, with its page and section and the exact text as a quote, so a
   citation can be checked without opening the PDF.
-- **Test cases side panel.** When a chat starts, this README's test cases
-  open in a side panel next to the chat, grouped and collapsible, each
-  question with a button that sends it straight into the chat and each row
-  with what to expect. The **Test cases** button in the message input bar
-  reopens it (for example after a citation panel replaced it). It is a
-  Chainlit custom element (`public/elements/TestCases.jsx`) fed with
+- **Test cases side panel.** **Show test cases**, in the row under the
+  latest reply, opens this README's test cases in a side panel next to the
+  chat, grouped and collapsible, each question with a button that sends it
+  straight into the chat and each row with what to expect. It is a Chainlit
+  custom element (`public/elements/TestCases.jsx`) fed with
   `public/test-cases.json`. The same list is also a page in a new tab
   (**Test cases** in the header, `public/test-cases.html`). Both files are
   generated from the README section by `scripts/make_test_cases_page.py`
   (the README isn't in the Docker image), and unit tests fail if either
   differs from the README.
 - **Example questions, always in view.** The empty chat screen shows four
-  example questions; after every reply, a **"Try asking"** row shows six as
-  buttons (the previous row is removed, so there is only ever one, at the
+  example questions; after every reply, a row shows six as **"Try asking"**
+  buttons, followed by two tools, **Show test cases** and **Export chat
+  (PDF)**, one click each (the previous row is removed, so there is only ever
+  one, at the
   bottom). Clicking one sends it as a normal message. Five are answered from
   the guide, and "How do I use Face ID?" shows a refusal, so each behaviour
   can be tried in one click. The labels are the questions themselves.

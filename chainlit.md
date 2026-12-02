@@ -7,7 +7,7 @@ I answer questions about using an iPhone, **using only the iPhone User Guide for
 - **Every answer cites its sources:** the page(s) and section of the guide, listed under the answer.
 - **Click a number like [1]** in the answer or the sources list to read the exact passage from the guide in a side panel.
 - **See how the answer was found:** above each answer, the steps the assistant took (understanding the question, searching the guide, ranking the passages, checking they really cover it) can be opened to see what each one found.
-- **Download answer as PDF** saves an answer with its sources, and the **Export chat** button in the message bar (select it, then press Send) saves the whole conversation.
+- **Download answer as PDF** saves an answer with its sources, and **Export chat (PDF)**, under the latest reply, saves the whole conversation.
 
 ### Follow-up questions
 
@@ -28,5 +28,5 @@ I say so instead of guessing:
 - How do I set up Touch ID?
 - How do I add a city in Weather?
 
-These and more are also shown as buttons under every reply. For the full list of things to try (answers, follow-ups, refusals and edge cases), see the **Test cases** panel on the right: click a question to send it. Closed it? Reopen it with the **Test cases** button in the message bar.
+These and more are also shown as buttons under every reply. For the full list of things to try (answers, follow-ups, refusals and edge cases), click **Show test cases** under any reply (or **Test cases** in the top bar for a full page): click a question in the panel to send it.
 

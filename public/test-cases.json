@@ -1,5 +1,5 @@
 {
-  "intro": "Each row is a behaviour you can check in the chat. Open the steps above an answer to see how it was reached, and click a citation number like `[1]` to read the cited passage. Pages refer to the PDF in `data/`. The same list is in the app: it opens in a **side panel** when a chat starts, with a button that sends each question into the chat (reopen it with **Test cases** in the message input bar), and as a page in a new tab from **Test cases** in the header.",
+  "intro": "Each row is a behaviour you can check in the chat. Open the steps above an answer to see how it was reached, and click a citation number like `[1]` to read the cited passage. Pages refer to the PDF in `data/`. The same list is in the app: **Show test cases**, under every reply, opens it in a side panel with a button that sends each question into the chat, and **Test cases** in the header opens it as a page in a new tab.",
   "groups": [
     {
       "title": "Answers with citations",
@@ -146,7 +146,7 @@
           "expected": "A PDF with the question, the answer and its sources"
         },
         {
-          "text": "Click **Export chat** in the message input bar, then Send (no typing needed)",
+          "text": "Click **Export chat (PDF)** under the latest reply",
           "messages": [],
           "expected": "One PDF with every question and answer of the chat so far, numbered, each with its sources"
         },
