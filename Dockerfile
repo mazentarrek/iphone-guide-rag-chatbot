@@ -1,6 +1,6 @@
 # Runtime image for the iPhone User Guide RAG chatbot.
-# Build:  docker build -t iphone-guide-rag .
-# Run:    docker run --rm -p 8000:8000 --env-file .env iphone-guide-rag
+# Build:  docker build -t chatbot:1.0 .
+# Run:    docker run -p 8000:8000 --env-file .env chatbot:1.0
 
 # Must match .python-version / requires-python in pyproject.toml.
 FROM python:3.13-slim

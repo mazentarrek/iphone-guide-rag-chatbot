@@ -66,8 +66,10 @@ SUGGESTION_ACTION = "ask_suggestion"
 SUGGESTIONS_KEY = "suggestions_message"  # user_session key of the current row
 
 MISSING_INDEX_MESSAGE = (
-    "The assistant could not start: the document index was not found in Qdrant. "
-    "Please run the ingestion script (see the README) and restart."
+    "The assistant could not start: the document index was not found in the "
+    "Qdrant cluster set in .env. Check that QDRANT_URL and QDRANT_API_KEY are "
+    "the ones for the pre-built index (see the README's Quick start), then "
+    "restart the container."
 )
 STARTUP_ERROR_MESSAGE = (
     "The assistant could not start: the document index or AI service is "

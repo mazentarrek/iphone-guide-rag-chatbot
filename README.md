@@ -32,17 +32,37 @@ median turn 8.6 s, all under 15 s. See [Performance](#performance) and
 ## Quick start (evaluators)
  
 The vector index is already populated in Qdrant Cloud, so no ingestion step is
-needed: the app answers as soon as it starts.
- 
+needed: the app answers as soon as it starts. These are the five steps from
+the assessment, with the port filled in:
+
 ```bash
+# 1. Clone
 git clone https://github.com/mazentarrek/iphone-guide-rag-chatbot.git
 cd iphone-guide-rag-chatbot
-cp .env.example .env          # then fill in the three required values
-docker build -t iphone-guide-rag .
-docker run --rm -p 8000:8000 --env-file .env iphone-guide-rag
+
+# 2. Create .env from the template and fill in the three required values
+cp .env.example .env
+
+# 3. Build
+docker build -t chatbot:1.0 .
+
+# 4. Run (the app listens on port 8000)
+docker run -p 8000:8000 --env-file .env chatbot:1.0
 ```
- 
-Open **http://localhost:8000** (the app listens on **port 8000**).
+
+5. Open **http://localhost:8000** and start chatting (the app listens on
+   **port 8000**).
+
+**The three values for `.env`:**
+
+- `OPENAI_API_KEY`: your own OpenAI API key (used for the embedding and chat
+  models).
+- `QDRANT_URL` and `QDRANT_API_KEY`: the endpoint and a **read-only** API key of
+  the Qdrant Cloud cluster that holds the pre-built index. They are **sent with
+  the submission**, not stored in this repository. Use them rather than a
+  cluster of your own: a new cluster would be empty, and the app would report
+  that the index was not found. The key can only read, so the index can't be
+  changed by mistake.
 
 The build takes about 2.5 minutes without any Docker cache (measured: 148 s,
 plus downloading the Python base image on a first build), and the image is
@@ -56,8 +76,8 @@ about 700 MB. Once the container starts, the UI is up in about 10 seconds.
 | Variable | Required | Description |
 |---|---|---|
 | `OPENAI_API_KEY` | yes | OpenAI API key (embeddings + chat model) |
-| `QDRANT_URL` | yes | Qdrant Cloud cluster URL, including `:6333` |
-| `QDRANT_API_KEY` | yes | API key for that cluster |
+| `QDRANT_URL` | yes | URL of the Qdrant Cloud cluster with the pre-built index, including `:6333` (sent with the submission) |
+| `QDRANT_API_KEY` | yes | Read-only API key for that cluster (sent with the submission) |
 | `EMBEDDING_MODEL` | no | Defaults to `openai:text-embedding-3-small` |
 | `CHAT_MODEL` | no | Defaults to `openai:gpt-6-luna` |
 | `CHAT_REASONING_EFFORT` | no | Defaults to `low` |
