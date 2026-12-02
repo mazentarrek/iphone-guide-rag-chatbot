@@ -148,7 +148,8 @@ cot = "full"
 # Specify a CSS file that can be used to customize the user interface.
 # The CSS file can be served from the public directory or via an external link.
 # Shows the logo (Henkel logo + assistant name) larger on the start screen.
-custom_css = "/public/custom.css"
+# The ?v= number forces browsers to load a changed file: bump it on each edit.
+custom_css = "/public/custom.css?v=2"
 
 # Specify additional attributes for a custom CSS file
 # custom_css_attributes = "media=\"print\""

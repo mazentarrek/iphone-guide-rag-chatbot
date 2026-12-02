@@ -1,4 +1,7 @@
-/* Loaded by Chainlit (.chainlit/config.toml: custom_css).
+/* Loaded by Chainlit (.chainlit/config.toml: custom_css). After editing this
+   file, bump the ?v= number there so browsers fetch the new version instead
+   of a cached copy.
+
    Chainlit draws the logo at a fixed 200 px width; the logo image carries the
    assistant's name under the Henkel logo, so it is shown larger to keep the
    name readable. max-width keeps it inside narrow (mobile) screens. */
@@ -6,4 +9,12 @@ img.logo {
   width: 300px !important;
   max-width: 85vw;
   height: auto;
+}
+
+/* Start screen: logo, message box and starters are stacked in one centred
+   column (#welcome-screen). Chainlit leaves only a small gap under the logo;
+   a larger one gives it room, and since the column stays centred the logo
+   also moves up a little. */
+#welcome-screen .logo {
+  margin-bottom: 2.5rem !important;
 }
