@@ -220,6 +220,29 @@ check_input ─(invalid)─▶ reject_input ─▶ [memory]
 **Why a graph and not a chain:** the flow has real decisions: small talk vs.
 question, relevant vs. not relevant, retry vs. refuse. Each decision is a node
 plus a conditional edge, so every path is explicit, testable and traceable.
+
+**Why not agentic RAG:** in agentic RAG the model is given a search tool and
+decides itself whether to search, how often and when to answer. This project
+uses a controlled graph instead (corrective RAG): the LLM makes decisions at
+fixed points (intent, relevance, grounding), but the code decides the route.
+The brief's hard requirements are guaranteed by that structure rather than
+requested in a prompt:
+
+| Requirement | Controlled graph (this project) | Agentic RAG |
+|---|---|---|
+| Answer only from the document | Every question is searched and graded; if nothing relevant is found, a fixed refusal is sent, with no LLM involved | The agent can skip the search and answer from its own knowledge; a prompt reduces this but can't rule it out |
+| Under 15 s per answer | Bounded: at most 6 LLM calls, one retry | Unbounded: each extra tool call adds seconds |
+| Same behaviour every time | Same path for the same kind of question; every route has an offline test | The path can change between runs; mostly testable only with real models |
+| Separate, single-purpose steps | 14 nodes, each doing one job | Typically one model-and-tools loop |
+
+The useful parts of agentic RAG are kept, inside those guard rails: the model
+chooses the route (question, small talk, out of scope), the grader's verdict
+drives a self-correcting retry (rewrite and search again, once), and the
+grounding check reviews each answer after it is written. Questions with
+several unrelated parts are the one case an agent handles better; the next
+step for them would be splitting the question and searching for each part
+in parallel (LangGraph's `Send`), which adds that ability without giving up
+the guarantees.
  
 **Why grading instead of a similarity threshold:** similarity measures topic
 closeness, not whether the answer is present. In testing, "How do I use Face
