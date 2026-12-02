@@ -3,6 +3,7 @@
 check_input ─(invalid)─▶ reject_input ─▶ [memory]
     │
     └─▶ analyze_query ─(small talk)─▶ respond_small_talk ─▶ [memory]
+            ├─(out of scope)─▶ refuse_out_of_scope ─▶ [memory]
             │
             └─▶ retrieve ─▶ rerank ─▶ grade_documents ─(relevant)─▶ generate ─▶ format_citations ─▶ [memory]
                    ▲                        │
@@ -33,6 +34,7 @@ from chatbot.pipeline.nodes import (
     GENERATE,
     GRADE_DOCUMENTS,
     REFUSE,
+    REFUSE_OUT_OF_SCOPE,
     REJECT_INPUT,
     RERANK,
     RESPOND_SMALL_TALK,
@@ -112,6 +114,7 @@ def build_graph(
     graph.add_node(GRADE_DOCUMENTS, nodes.grade_documents)
     graph.add_node(REWRITE_QUERY, nodes.rewrite_query)
     graph.add_node(REFUSE, nodes.refuse)
+    graph.add_node(REFUSE_OUT_OF_SCOPE, nodes.refuse_out_of_scope)
     graph.add_node(GENERATE, nodes.generate)
     graph.add_node(FORMAT_CITATIONS, nodes.format_citations)
     graph.add_node(SUMMARIZE_MEMORY, nodes.summarize_memory)
@@ -121,7 +124,9 @@ def build_graph(
         CHECK_INPUT, route_after_check, [REJECT_INPUT, ANALYZE_QUERY]
     )
     graph.add_conditional_edges(
-        ANALYZE_QUERY, route_after_analysis, [RESPOND_SMALL_TALK, RETRIEVE]
+        ANALYZE_QUERY,
+        route_after_analysis,
+        [RESPOND_SMALL_TALK, REFUSE_OUT_OF_SCOPE, RETRIEVE],
     )
     graph.add_edge(RETRIEVE, RERANK)
     graph.add_edge(RERANK, GRADE_DOCUMENTS)
@@ -133,7 +138,13 @@ def build_graph(
     graph.add_edge(REWRITE_QUERY, RETRIEVE)
     graph.add_edge(GENERATE, FORMAT_CITATIONS)
     # Every reply path ends with the memory step, which keeps history bounded.
-    for final_node in (REJECT_INPUT, RESPOND_SMALL_TALK, REFUSE, FORMAT_CITATIONS):
+    for final_node in (
+        REJECT_INPUT,
+        RESPOND_SMALL_TALK,
+        REFUSE_OUT_OF_SCOPE,
+        REFUSE,
+        FORMAT_CITATIONS,
+    ):
         graph.add_edge(final_node, SUMMARIZE_MEMORY)
     graph.add_edge(SUMMARIZE_MEMORY, END)
 

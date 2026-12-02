@@ -72,3 +72,11 @@ def test_memory_is_shown_only_when_it_folded_messages():
 def test_bookkeeping_nodes_are_not_shown():
     assert describe_step("check_input", {"input_error": ""}, {}) is None
     assert describe_step("format_citations", {"sources": []}, {}) is None
+
+
+def test_out_of_scope_is_described_as_declined_without_search():
+    analysis = describe_step("analyze_query", {"intent": "out_of_scope"}, {})
+    assert analysis == "Not about using an iPhone: no search needed."
+    assert describe_step("refuse_out_of_scope", {}, {}).startswith(
+        "Declined without searching"
+    )

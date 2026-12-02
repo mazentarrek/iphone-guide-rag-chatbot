@@ -30,6 +30,7 @@ from chatbot.pipeline.nodes import (
     FORMAT_CITATIONS,
     GENERATE,
     REFUSE,
+    REFUSE_OUT_OF_SCOPE,
     REJECT_INPUT,
     RESPOND_SMALL_TALK,
 )
@@ -41,7 +42,9 @@ STREAMED_NODES = frozenset({GENERATE, RESPOND_SMALL_TALK})
 # The reply is complete once one of these has run (one per turn, whatever the
 # path). Refusals and input errors are fixed text, so they are not streamed
 # and only arrive here.
-REPLY_NODES = frozenset({FORMAT_CITATIONS, REFUSE, REJECT_INPUT, RESPOND_SMALL_TALK})
+REPLY_NODES = frozenset(
+    {FORMAT_CITATIONS, REFUSE, REFUSE_OUT_OF_SCOPE, REJECT_INPUT, RESPOND_SMALL_TALK}
+)
 
 
 @dataclass(frozen=True)

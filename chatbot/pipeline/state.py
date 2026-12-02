@@ -8,7 +8,7 @@ from langchain_core.documents import Document
 from langchain_core.messages import AnyMessage, HumanMessage
 from langgraph.graph.message import add_messages
 
-Intent = Literal["question", "small_talk"]
+Intent = Literal["question", "small_talk", "out_of_scope"]
 
 
 class GraphState(TypedDict, total=False):
@@ -42,6 +42,9 @@ class GraphState(TypedDict, total=False):
     retry_count: int
     answer: str
     sources: list[dict]  # citations built from chunk metadata
+    # True when the turn ended in a fixed "can't answer" reply (not in the
+    # guide, or out of scope), so callers don't have to match reply text.
+    refused: bool
 
 
 def new_turn_input(message: str) -> GraphState:
@@ -60,4 +63,5 @@ def new_turn_input(message: str) -> GraphState:
         retry_count=0,
         answer="",
         sources=[],
+        refused=False,
     )

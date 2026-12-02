@@ -20,6 +20,7 @@ from chatbot.pipeline.nodes import (
     GENERATE,
     GRADE_DOCUMENTS,
     REFUSE,
+    REFUSE_OUT_OF_SCOPE,
     RERANK,
     RETRIEVE,
     REWRITE_QUERY,
@@ -36,6 +37,7 @@ STEP_LABELS = {
     REWRITE_QUERY: "search rewrite",
     GENERATE: "answer writing",
     REFUSE: "refusal",
+    REFUSE_OUT_OF_SCOPE: "scope check",
     SUMMARIZE_MEMORY: "conversation memory",
 }
 # Shown live, from the moment the node starts. Not listed: instant bookkeeping
@@ -55,6 +57,8 @@ def _location(document: Document) -> str:
 def _analysis(update: dict, turn: dict) -> str:
     if update.get("intent") == "small_talk":
         return "Small talk: no search needed."
+    if update.get("intent") == "out_of_scope":
+        return "Not about using an iPhone: no search needed."
     standalone = update.get("standalone_question", "")
     if standalone and standalone != turn.get("question"):
         # The analysis rewrote the message, e.g. resolved "it" from history.
@@ -111,6 +115,13 @@ def _refuse(update: dict, turn: dict) -> str:
     )
 
 
+def _out_of_scope(update: dict, turn: dict) -> str:
+    return (
+        "Declined without searching: the guide only covers using an iPhone "
+        "(iOS 7.1, iPhone 4 to iPhone 5s)."
+    )
+
+
 def _memory(update: dict, turn: dict) -> str:
     folded = sum(isinstance(m, RemoveMessage) for m in update.get("messages", []))
     return f"Folded {folded} older messages into the conversation summary."
@@ -124,6 +135,7 @@ _DESCRIBERS = {
     REWRITE_QUERY: _rewrite,
     GENERATE: _generate,
     REFUSE: _refuse,
+    REFUSE_OUT_OF_SCOPE: _out_of_scope,
     SUMMARIZE_MEMORY: _memory,
 }
 

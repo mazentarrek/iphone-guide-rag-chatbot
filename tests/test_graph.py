@@ -11,7 +11,13 @@ from httpx import Headers
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from chatbot.pipeline.graph import build_graph, is_transient_search_error
-from chatbot.pipeline.prompts import REFUSAL_MESSAGE
+from chatbot.pipeline.nodes import PipelineNodes
+from chatbot.pipeline.prompts import (
+    INVALID_INPUT_MESSAGES,
+    OUT_OF_SCOPE_MESSAGE,
+    REFUSAL_MESSAGE,
+    REFUSAL_MESSAGE_GENERIC,
+)
 from chatbot.pipeline.schemas import QueryAnalysis, RelevanceGrades
 from chatbot.pipeline.state import new_turn_input
 from tests.conftest import make_llm
@@ -59,19 +65,75 @@ async def test_nothing_relevant_retries_once_then_refuses(settings, vector_store
         ["Face ID setup?"], [question("How do I use Face ID?")], [grades(), grades()]
     )
     state = await run(build_graph(settings, llm, vector_store), "How do I use Face ID?")
-    assert state["answer"] == REFUSAL_MESSAGE
+    # The fixed refusal names what the grader looked for ("feature" here).
+    assert state["answer"] == REFUSAL_MESSAGE.format(target="feature")
+    assert state["refused"] is True
     assert state["retry_count"] == 1
     assert state["sources"] == []
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("message", ["   ", "x" * 1500])
+@pytest.mark.parametrize(
+    ("message", "error"),
+    [
+        ("   ", "empty"),
+        ("x y " * 400, "too_long"),
+        ("?????", "unreadable"),
+        ("🙂🙂🙂", "unreadable"),
+        ("aaaaaaa", "unreadable"),
+        ("!!! ... ???", "unreadable"),
+    ],
+)
 async def test_invalid_input_is_rejected_without_llm_calls(
-    settings, vector_store, message
+    settings, vector_store, message, error
 ):
     llm = make_llm([], [], [])  # any LLM call would fail: the queues are empty
     state = await run(build_graph(settings, llm, vector_store), message)
-    assert state["input_error"] in {"empty", "too_long"}
+    assert state["input_error"] == error
+    assert state["answer"] == INVALID_INPUT_MESSAGES[error].format(
+        length=len(message.strip()), max_chars=settings.max_input_chars
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["hi", "ok", "كيف أشغل وضع الطيران؟", "5s?"])
+async def test_short_or_non_latin_messages_are_not_rejected(
+    settings, vector_store, message
+):
+    llm = make_llm(
+        ["Hello!"], [QueryAnalysis(intent="small_talk", standalone_question="")], []
+    )
+    state = await run(build_graph(settings, llm, vector_store), message)
+    assert state["input_error"] == ""
+
+
+def test_too_long_message_states_the_length_and_the_limit():
+    text = INVALID_INPUT_MESSAGES["too_long"].format(length=1532, max_chars=1000)
+    assert "1,532 characters" in text and "under 1,000" in text
+
+
+@pytest.mark.asyncio
+async def test_out_of_scope_is_refused_without_searching(settings, vector_store):
+    store = FlakyStore(vector_store, AssertionError("must not search"), failures=99)
+    llm = make_llm(
+        [], [QueryAnalysis(intent="out_of_scope", standalone_question="")], []
+    )
+    state = await run(
+        build_graph(settings, llm, store), "What's the weather in Cairo today?"
+    )
+    assert state["answer"] == OUT_OF_SCOPE_MESSAGE
+    assert state["refused"] is True
+    assert store.calls == 0  # no search, rerank, grading or rewrite
+    assert state["sources"] == []
+
+
+def test_refusal_without_a_grading_target_uses_the_generic_message(
+    settings, vector_store
+):
+    nodes = PipelineNodes(make_llm([], [], []), vector_store, settings)
+    reply = nodes.refuse({"grading_target": ""})  # e.g. the grader call failed
+    assert reply["answer"] == REFUSAL_MESSAGE_GENERIC
+    assert reply["refused"] is True
 
 
 @pytest.mark.asyncio

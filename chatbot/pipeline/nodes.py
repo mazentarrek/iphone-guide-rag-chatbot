@@ -47,7 +47,12 @@ GENERATE = "generate"
 FORMAT_CITATIONS = "format_citations"
 SUMMARIZE_MEMORY = "summarize_memory"
 
+REFUSE_OUT_OF_SCOPE = "refuse_out_of_scope"
+
 NO_SUMMARY = "(none)"
+# "aaa", "!!!": one character repeated this many times or more is unreadable.
+# Shorter repeats ("hi", "ok") are left to the query analysis.
+MIN_REPEATED_CHARS = 3
 
 
 def _format_transcript(messages: list[AnyMessage]) -> str:
@@ -70,6 +75,20 @@ def _answer(text: str) -> dict:
     return {"answer": text, "messages": [AIMessage(content=text)]}
 
 
+def _is_unreadable(text: str) -> bool:
+    """True for text that can't be a question: "????", "🙂🙂🙂", "aaaaaaa".
+
+    `isalnum` accepts letters and digits of every alphabet, so a question in
+    Arabic or Chinese is readable. Keyboard mashing like "asdfgh" passes
+    here, since telling it apart from a real word needs a model: the query
+    analysis classifies it as out of scope instead.
+    """
+    if not any(char.isalnum() for char in text):
+        return True  # only punctuation, symbols or emoji
+    characters = set(text.replace(" ", "").lower())
+    return len(characters) == 1 and len(text) >= MIN_REPEATED_CHARS
+
+
 class PipelineNodes:
     """All graph nodes, sharing the same model, vector store and settings."""
 
@@ -90,18 +109,30 @@ class PipelineNodes:
     # --- Input validation (no LLM) ---------------------------------------
 
     def check_input(self, state: GraphState) -> dict:
-        """Reject empty or overly long messages before spending any LLM calls."""
+        """Reject messages that can't be a question, before any LLM call.
+
+        Only mechanical checks belong here (free and instant): empty, too long,
+        or unreadable. Whether a readable message is on topic needs a model,
+        so that is decided by analyze_query.
+        """
         question = state["question"].strip()
         if not question:
             return {"input_error": "empty"}
         if len(question) > self._settings.max_input_chars:
             return {"input_error": "too_long"}
+        if _is_unreadable(question):
+            return {"input_error": "unreadable"}
         return {"input_error": ""}
 
     def reject_input(self, state: GraphState) -> dict:
         """Reply with a fixed message explaining why the input was rejected."""
         template = prompts.INVALID_INPUT_MESSAGES[state["input_error"]]
-        return _answer(template.format(max_chars=self._settings.max_input_chars))
+        return _answer(
+            template.format(
+                length=len(state["question"].strip()),
+                max_chars=self._settings.max_input_chars,
+            )
+        )
 
     # --- Understanding the message ---------------------------------------
 
@@ -262,8 +293,27 @@ class PipelineNodes:
     # --- Answering --------------------------------------------------------
 
     def refuse(self, state: GraphState) -> dict:
-        """Fixed 'not in the guide' reply: no LLM, so nothing can be invented."""
-        return _answer(prompts.REFUSAL_MESSAGE)
+        """Fixed 'not in the guide' reply: no LLM, so nothing can be invented.
+
+        It names what was looked for (the grader's target, e.g. "Face ID"), so
+        the user knows exactly what the guide lacks.
+        """
+        target = (state.get("grading_target") or "").strip()
+        text = (
+            prompts.REFUSAL_MESSAGE.format(target=target)
+            if target
+            else prompts.REFUSAL_MESSAGE_GENERIC
+        )
+        return {**_answer(text), "refused": True}
+
+    def refuse_out_of_scope(self, state: GraphState) -> dict:
+        """Fixed reply for messages unrelated to using an iPhone.
+
+        Reached straight from the query analysis, so off-topic questions and
+        attempts to change the assistant's rules are declined after one LLM
+        call instead of going through search, reranking, grading and a retry.
+        """
+        return {**_answer(prompts.OUT_OF_SCOPE_MESSAGE), "refused": True}
 
     async def generate(self, state: GraphState) -> dict:
         """Answer from the relevant chunks only, citing them as [n]."""
@@ -365,8 +415,13 @@ def route_after_check(state: GraphState) -> str:
 
 
 def route_after_analysis(state: GraphState) -> str:
-    """Small talk skips retrieval entirely."""
-    return RESPOND_SMALL_TALK if state.get("intent") == "small_talk" else RETRIEVE
+    """Small talk and out-of-scope messages skip retrieval entirely."""
+    intent = state.get("intent")
+    if intent == "small_talk":
+        return RESPOND_SMALL_TALK
+    if intent == "out_of_scope":
+        return REFUSE_OUT_OF_SCOPE
+    return RETRIEVE
 
 
 def make_route_after_grading(max_retries: int):

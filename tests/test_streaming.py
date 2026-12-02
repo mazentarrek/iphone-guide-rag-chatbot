@@ -53,7 +53,8 @@ async def test_refusal_is_a_reply_without_tokens(settings, vector_store):
 
     assert not any(isinstance(e, Token) for e in events)
     [reply] = replies(events)
-    assert (reply.answer, reply.sources) == (REFUSAL_MESSAGE, [])
+    assert reply.answer == REFUSAL_MESSAGE.format(target="feature")
+    assert reply.sources == []
     assert reply.standalone_question == "Face ID?"
 
 
