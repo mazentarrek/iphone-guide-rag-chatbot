@@ -63,7 +63,16 @@ def test_sources_list_uses_the_answer_markers():
     assert citation_label(SOURCE) == "[1]"  # the passage element's name
 
 
-def test_passage_shows_location_then_text_without_repeated_heading():
+def test_passage_is_titled_as_a_source_quote_without_repeated_heading():
     assert passage_markdown(SOURCE) == (
-        "**p. 40 · Basics > Travel with iPhone**\n\nSwipe up to open Control Center."
+        "#### Source: iPhone User Guide (iOS 7.1)\n\n"
+        "**p. 40 · Basics > Travel with iPhone**\n\n"
+        "> Swipe up to open Control Center.\n\n"
+        "*The exact text from the guide that this answer is based on.*"
     )
+
+
+def test_every_line_of_a_multi_paragraph_passage_is_quoted():
+    source = {**SOURCE, "text": "Basics > Travel\n\nFirst paragraph.\n\n• A step"}
+    quoted = passage_markdown({**source, "heading_path": "Basics > Travel"})
+    assert "> First paragraph.\n>\n> • A step" in quoted
