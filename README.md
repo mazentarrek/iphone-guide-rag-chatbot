@@ -140,7 +140,7 @@ read the cited passage. Pages refer to the PDF in `data/`.
 | Ask 15 or more questions in one chat | Answers stay correct; every few turns a **conversation memory** step shows older messages folded into a summary |
 | Click `[1]` in an answer | The cited passage opens in a side panel |
 | Click **Download answer as PDF** under an answer | A PDF with the question, the answer and its sources |
-| Click **Download this chat as PDF** in the row under the latest reply | One PDF with every question and answer of the chat so far, numbered, each with its sources |
+| Click **Export chat** in the message input bar, then Send (no typing needed) | One PDF with every question and answer of the chat so far, numbered, each with its sources |
 | Click a **Try asking** button under any reply | That question is sent, as if typed |
 
 Typical times: about 2 s for small talk and declined questions, 7–10 s for
@@ -428,12 +428,16 @@ follow-ups like "Can I schedule it?"), the answer with its lists and bold
 text, and the cited pages and sections. Small talk and refusals get no button,
 since there is nothing from the guide to export.
 
-**Download this chat as PDF**, in the row under the latest reply, exports the
-whole conversation: every question and reply in order, numbered, each with
-its interpretation and sources, in the same layout. The app keeps a
-transcript per chat for this, separately from the graph's memory, because the
-memory folds old messages into a summary while the export should contain
-every exchange in full.
+**Export chat**, a button in the message input bar (next to the send
+button, so it stays out of the conversation), exports the whole conversation:
+select it and press Send, no typing needed. The PDF contains every question
+and reply in order, numbered, each with its interpretation and sources, in
+the same layout. The app keeps a transcript per chat for this, separately
+from the graph's memory, because the memory folds old messages into a summary
+while the export should contain every exchange in full. (Chainlit has no
+toolbar slot that runs code, so the button is a Chainlit "command": selecting
+it and sending an empty message triggers the export, and the empty message
+is removed.)
 
 ### Chat interface
 

@@ -7,7 +7,7 @@ I answer questions about using an iPhone, **using only the iPhone User Guide for
 - **Every answer cites its sources:** the page(s) and section of the guide, listed under the answer.
 - **Click a number like [1]** in the answer or the sources list to read the exact passage from the guide in a side panel.
 - **See how the answer was found:** above each answer, the steps the assistant took (understanding the question, searching the guide, ranking the passages, checking they really cover it) can be opened to see what each one found.
-- **Download answer as PDF** saves an answer with its sources, and **Download this chat as PDF** (under the latest reply) saves the whole conversation.
+- **Download answer as PDF** saves an answer with its sources, and the **Export chat** button in the message bar (select it, then press Send) saves the whole conversation.
 
 ### Follow-up questions
 
